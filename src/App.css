@@ -1,0 +1,44 @@
+.app-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  z-index: 10;
+  user-select: none;
+  pointer-events: none;
+  color: #1c1d20;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.app-header h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0 0 2px;
+  letter-spacing: -0.2px;
+}
+
+.app-header p {
+  font-size: 12px;
+  margin: 0;
+  opacity: 0.7;
+}
+
+.app-footer {
+  position: absolute;
+  bottom: 12px;
+  right: 16px;
+  z-index: 10;
+  user-select: none;
+  pointer-events: none;
+  font-size: 11px;
+  color: #1c1d20;
+  opacity: 0.55;
+  text-align: right;
+  line-height: 1.4;
+}
