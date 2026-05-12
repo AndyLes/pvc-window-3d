@@ -163,11 +163,12 @@ export function glassOuterFor(system: ProfileSystem, outer: OuterDims) {
  *   bead outdoor face = IGU indoor face = sashDepth - glazingRebate from sash outdoor
  *   bead indoor face = sash indoor face plane
  *
- * Numeric (44 mm IGU, 76 mm sash, 12 mm rebate, sashOffsetZ = 15):
- *   rebate floor inset from sash outdoor = 76 - 12 - 44 = 20 mm
- *   rebate floor world Z = 15 + 20 = 35 mm
- *   IGU spans z = 35..79
- *   bead spans z = 79..91 (= sash indoor face)
+ * Numeric (post user spec 2026-05-12 #16; 44 mm IGU, 76 mm sash,
+ * 15 mm rebate, sashOffsetZ = 17):
+ *   rebate floor inset from sash outdoor = 76 - 15 - 44 = 17 mm
+ *   rebate floor world Z = 17 + 17 = 34 mm
+ *   IGU spans z = 34..78
+ *   bead spans z = 78..93 (= sash indoor face)
  *
  * Replaces the previous "centre the IGU in the sash depth" formula,
  * which gave centre = 53 mm (off by 4 mm vs the rebate-derived 57 mm

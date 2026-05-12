@@ -42,6 +42,7 @@ import {
   HANDLE_PHASE_MS,
   SASH_PHASE_MS,
   STEP_DURATION_MS,
+  CLOSED_PAUSE_MS,
 } from '../src/window/sash-animation';
 import { HANDLE_POSITIONS } from '../src/handle/dimensions';
 import { GASKET_COLOR_VALUES, type GasketColor } from '../src/window/gasket-colors';
@@ -72,7 +73,9 @@ describe('profile-system registry', () => {
     for (const { system } of SYSTEMS) {
       expect(system.frameDepth).toBe(76);
       expect(system.sashDepth).toBe(76);
-      expect(system.sashOffsetZ).toBe(15);
+      // Per user spec 2026-05-12 #16: VEKA bumped to 17, generic-76
+      // kept at 15. Either is allowed.
+      expect([15, 17]).toContain(system.sashOffsetZ);
       expect(typeof system.makeFrameShape).toBe('function');
       expect(typeof system.makeSashShape).toBe('function');
       expect(typeof system.makeBeadShape).toBe('function');
@@ -100,10 +103,12 @@ describe('VEKA 76 MD spec — values extracted from the official PDF', () => {
     expect(VEKA_76_MD_FACES.insetEachSideIndoor).toBe(122);
   });
 
-  test('depths match PDF (76 mm system, 15 mm sash recess, 30 mm sill)', () => {
+  test('depths match PDF (76 mm system, 17 mm sash recess post #16, 30 mm sill)', () => {
     expect(VEKA_76_MD_DEPTHS.frameDepth).toBe(76);
     expect(VEKA_76_MD_DEPTHS.sashDepth).toBe(76);
-    expect(VEKA_76_MD_DEPTHS.sashOffsetZ).toBe(15);
+    // Per user spec 2026-05-12 #16: bumped 15 → 17 mm.
+    expect(VEKA_76_MD_DEPTHS.sashOffsetZ).toBe(17);
+    expect(VEKA_76_MD_DEPTHS.sashRadialOffset).toBe(-5);
     expect(VEKA_76_MD_DEPTHS.sillThickness).toBe(30);
   });
 
@@ -121,8 +126,12 @@ describe('VEKA 76 MD spec — values extracted from the official PDF', () => {
     expect(VEKA_76_MD_CHAMBERS.sash).toBe(6);
   });
 
-  test('bead has 24 mm face, 15 mm depth (post #12), 0.5 mm V-groove constant retained', () => {
-    expect(VEKA_76_MD_BEAD.face).toBe(24);
+  test('bead has 29 mm face (post #17), 15 mm depth (post #12), 0.5 mm V-groove constant retained', () => {
+    // Per user spec 2026-05-12 #17: bead radial face bumped 24 → 29 mm.
+    // The extra 5 mm extends INWARD past the sash inner perim into the
+    // visible glass area; outer edge stays anchored at the rebate floor.
+    expect(VEKA_76_MD_BEAD.face).toBe(29);
+    expect(VEKA_76_MD_BEAD.radialOverrun).toBe(5);
     // Post 2026-05-11 #12: bead depth bumped from 12 to 15 mm to match
     // glazingRebate=15 (bead fully fills the rebate cavity).
     expect(VEKA_76_MD_BEAD.depth).toBe(15);
@@ -434,6 +443,26 @@ describe('animation step queue routing (per user 2026-05-11 #13)', () => {
     expect(routeQueue('tilt', 'tilt')).toHaveLength(0);
     expect(routeQueue('open', 'open')).toHaveLength(0);
   });
+
+  test('CLOSED_PAUSE_MS is 200 ms — inserted between routed steps so closed waypoint is visible', () => {
+    // Per user spec 2026-05-12 #17: when the user picks 'open' from
+    // 'tilt' (or 'tilt' from 'open'), the queue routes through closed
+    // and the sash visibly settles at closed for ~200 ms before the
+    // next step begins. Without this hold the routing would be
+    // imperceptible — the sash would just move continuously through
+    // closed without ever stopping there.
+    expect(CLOSED_PAUSE_MS).toBe(200);
+  });
+
+  test('full cadence: tilt → open spans 2.6 s = 1.2s (tilt-close) + 0.2s (pause) + 1.2s (open)', () => {
+    // Per user spec 2026-05-12 #17: the full duration of a routed
+    // tilt → closed → open transition equals 2 * STEP_DURATION_MS +
+    // CLOSED_PAUSE_MS = 2 * 1200 + 200 = 2600 ms.
+    const totalMs = 2 * STEP_DURATION_MS + CLOSED_PAUSE_MS;
+    expect(totalMs).toBe(2600);
+    expect(STEP_DURATION_MS).toBe(1200);
+    expect(CLOSED_PAUSE_MS).toBe(200);
+  });
 });
 
 describe('demo cycle waypoints (per user 2026-05-11 #13)', () => {
@@ -559,69 +588,59 @@ describe('spacer-bar colour palette (per user 2026-05-10 #8)', () => {
 
 describe('gasket bulb protrusion (per user 2026-05-11 #13)', () => {
   test('sash inner gasket bulb world Y is OUTSIDE sash silhouette (bottom bar)', async () => {
-    const m = await import('../src/window/Gaskets');
+    const m = await import('../src/window/gasket-geometry');
     const sash = sashOuterAtIndoorFor(VEKA_76_MD, NEW_OUTER);
     const seal = VEKA_76_MD.sashGaskets.find((g) => g.id === 'inner-seal')!;
-    // Stem root at world Y = -SH/2 + anchorRadial (on the sash bottom bar).
     const radialOffset = seal.anchorXZ[1]; // 6.21 mm
     const stemRootY = -sash.height / 2 + radialOffset;
-    // Bulb centre is offset by (stemHeight + bulbRadius) in the lipDirection.
-    // For the sash bottom bar with bulbInward=false, lipDir.y = -1 means
-    // local +Y → world -Y (away from sash centre). So bulb centre at:
-    //   stemRootY - (stemHeight + bulbRadius)
-    // Per the spec: bulbY < -SH/2 (outside the sash silhouette).
-    const bulbCentreY = stemRootY - (m.GASKET_STEM_HEIGHT + m.GASKET_BULB_RADIUS);
+    const reach = m.gasketBulbReach(VEKA_76_MD.gasketCrossSections[seal.crossSectionId!]);
+    const bulbTipY = stemRootY - reach; // bulbInward=false → -Y
     const sashBottomY = -sash.height / 2;
-    expect(bulbCentreY).toBeLessThan(sashBottomY); // OUTSIDE the sash silhouette
+    expect(bulbTipY).toBeLessThan(sashBottomY); // OUTSIDE the sash silhouette
   });
 
-  test('sash outer gasket bulb world Y is OUTSIDE sash silhouette (bottom bar) per user 2026-05-12 #14', async () => {
-    const m = await import('../src/window/Gaskets');
+  test('sash outer gasket bulb world Y reaches OUTWARD from anchor (post #16 — anchor relocated to top-edge)', async () => {
+    // Per user spec 2026-05-12 #16: outer-sash gasket relocated to
+    // (16, 87) profile-local — past the visible silhouette y_max,
+    // on the bead-glazing-rebate edge. The bulb still extends in -Y
+    // (bulbInward=false → SashGasketLoop uses Y_NEG basis), but the
+    // anchor's WORLD Y is now near the TOP of the sash (high y), so
+    // the bulb tip lands on the outer half of the sash — NOT outside
+    // the bottom-rail silhouette as the previous spec required. We
+    // assert the bulb tip is below the anchor (bulb extends -Y) and
+    // by the documented reach amount.
+    const m = await import('../src/window/gasket-geometry');
     const sash = sashOuterAtIndoorFor(VEKA_76_MD, NEW_OUTER);
     const seal = VEKA_76_MD.sashGaskets.find((g) => g.id === 'outer-seal')!;
-    // The outer-seal anchor sits at radialOffset ≈ 28.47 mm INWARD from the
-    // sash perimeter — much further inset than the inner seal (6.21 mm).
-    // The stem-and-bulb extend in -Y (away from sash centre), so the bulb
-    // tip world-Y = stemRoot - (stem + radius) which must still be LESS
-    // than -SH/2 + 20.62 (the sash perim-step wall at low x).
     const radialOffset = seal.anchorXZ[1];
     const stemRootY = -sash.height / 2 + radialOffset;
-    const bulbCentreY = stemRootY - (m.GASKET_STEM_HEIGHT + m.GASKET_BULB_RADIUS);
-    // The sash silhouette at the OUTDOOR end (low x) reaches outer-Y as
-    // low as profile y ≈ 20.62 (perim-step wall). Bulb tip must clear
-    // that wall — i.e. bulb centre Y < -SH/2 + 20.62.
-    const sashOuterStepWallY = -sash.height / 2 + 20.62;
-    expect(bulbCentreY).toBeLessThan(sashOuterStepWallY);
+    const reach = m.gasketBulbReach(VEKA_76_MD.gasketCrossSections[seal.crossSectionId!]);
+    const bulbTipY = stemRootY - reach;
+    expect(bulbTipY).toBeLessThan(stemRootY);
+    expect(stemRootY - bulbTipY).toBeCloseTo(reach, 6);
   });
 
   test('frame outer (rain) gasket bulb world Y reaches INTO the rebate cavity', async () => {
-    const m = await import('../src/window/Gaskets');
+    const m = await import('../src/window/gasket-geometry');
     const outerH = NEW_OUTER.outerHeight;
     const outer = VEKA_76_MD.frameGaskets.find((g) => g.id === 'outer-rain')!;
-    // Frame bottom bar: stem root at world Y = -outerH/2 + radialOffset.
     const radialOffset = outer.anchorXZ[1]; // 51.33 mm
     const stemRootY = -outerH / 2 + radialOffset;
-    // bulbInward=true: local +Y → world +Y. Bulb extends toward sash centre.
-    const bulbCentreY = stemRootY + (m.GASKET_STEM_HEIGHT + m.GASKET_BULB_RADIUS);
-    // Bulb must be GREATER than the dovetail anchor's y (extending inward
-    // toward sash from the rebate-floor wall) — proof that the bulb
-    // protrudes into the gap between frame and sash.
-    expect(bulbCentreY).toBeGreaterThan(stemRootY);
-    // And the protrusion equals the spec stem-plus-bulb reach.
-    expect(bulbCentreY - stemRootY).toBeCloseTo(
-      m.GASKET_STEM_HEIGHT + m.GASKET_BULB_RADIUS,
-      6,
-    );
+    const reach = m.gasketBulbReach(VEKA_76_MD.gasketCrossSections[outer.crossSectionId!]);
+    const bulbTipY = stemRootY + reach; // bulbInward=true → +Y
+    expect(bulbTipY).toBeGreaterThan(stemRootY);
+    expect(bulbTipY - stemRootY).toBeCloseTo(reach, 6);
   });
 
   test('frame middle (MD) gasket bulb world Y also reaches into the rebate cavity', async () => {
-    const m = await import('../src/window/Gaskets');
+    const m = await import('../src/window/gasket-geometry');
     const outerH = NEW_OUTER.outerHeight;
     const md = VEKA_76_MD.frameGaskets.find((g) => g.id === 'middle-md')!;
     const radialOffset = md.anchorXZ[1]; // 44.43 mm
     const stemRootY = -outerH / 2 + radialOffset;
-    const bulbCentreY = stemRootY + (m.GASKET_STEM_HEIGHT + m.GASKET_BULB_RADIUS);
-    expect(bulbCentreY).toBeGreaterThan(stemRootY);
+    const reach = m.gasketBulbReach(VEKA_76_MD.gasketCrossSections[md.crossSectionId!]);
+    const bulbTipY = stemRootY + reach;
+    expect(bulbTipY).toBeGreaterThan(stemRootY);
   });
 });
 
@@ -662,31 +681,35 @@ describe('VEKA frame gaskets + canonical assembly geometry (per user 2026-05-11 
     expect(frameLoops + sashLoops + beadLoops).toBe(5);
   });
 
-  test('VEKA sash inner seal sits on the indoor half of the sash perimeter', () => {
-    // Anchor x (depth) should be > sashDepth/2 (= 38) — past the middle
-    // of the profile depth, on the INDOOR half. Anchor y (radial) should
-    // be small (< 15) — on the outer perimeter wall, where the dovetail
-    // V-notch sits.
+  test('VEKA sash inner seal sits on the indoor half of the sash perimeter wall', () => {
+    // Per user spec 2026-05-12 (latest): anchor relocated to the INDOOR
+    // half of the sash perim wall. Target world position Z=78, Y=43.21
+    // → profile-local (61, 5.21). x > sashDepth/2 (= 38) — INDOOR half.
+    // y small — still on the outer perimeter wall (low-y side of sash
+    // silhouette). This matches the standard euro tilt-and-turn
+    // convention where the INNER seal compresses against the frame's
+    // indoor lip.
     const seal = VEKA_76_MD.sashGaskets.find((g) => g.id === 'inner-seal')!;
     expect(seal.anchorXZ[0]).toBeGreaterThan(38);
     expect(seal.anchorXZ[0]).toBeLessThan(76);
     expect(seal.anchorXZ[1]).toBeGreaterThan(0);
     expect(seal.anchorXZ[1]).toBeLessThan(15);
     // Bulb extends OUTWARD (-Y) toward the sash-frame gap so it can
-    // press against the frame indoor lip.
+    // press against the frame outer rebate wall.
     expect(seal.lipDirection[1]).toBeLessThan(0);
   });
 
-  test('VEKA sash OUTER seal sits on the outdoor half of the sash perimeter step', () => {
-    // Per user 2026-05-12 #14: the RED outer-sash gasket sits in a
-    // V-notch on the perim-step wall near the OUTDOOR side. Anchor x
-    // (depth) should be small (< 25) and anchor y (radial) should be
-    // moderate (20-35) — the perim-step wall sits well above y=0.
+  test('VEKA sash OUTER seal sits on the bead-glazing-rebate edge of the sash', () => {
+    // Per user spec 2026-05-12 #16 (post-shift): the RED outer-sash
+    // gasket relocated to world (Z=33, Y=125) → profile-local (16, 87).
+    // y=87 is on the topmost edge of the visible sash band (slightly
+    // past the silhouette y_max ≈ 84 — accepted fall-back, see
+    // DECISIONS.md #16). x stays small (~16) on the outdoor side.
     const seal = VEKA_76_MD.sashGaskets.find((g) => g.id === 'outer-seal')!;
     expect(seal.anchorXZ[0]).toBeGreaterThan(3);
     expect(seal.anchorXZ[0]).toBeLessThan(25);
-    expect(seal.anchorXZ[1]).toBeGreaterThanOrEqual(20);
-    expect(seal.anchorXZ[1]).toBeLessThanOrEqual(35);
+    expect(seal.anchorXZ[1]).toBeGreaterThan(80);
+    expect(seal.anchorXZ[1]).toBeLessThan(95);
     // Bulb extends OUTWARD (-Y) toward the sash-frame gap so it can
     // press against the frame outer rebate wall.
     expect(seal.lipDirection[1]).toBeLessThan(0);
@@ -697,22 +720,22 @@ describe('VEKA frame gaskets + canonical assembly geometry (per user 2026-05-11 
   });
 
   test('outer (rain) gasket sits at outdoor end of rebate floor (x < 40)', () => {
+    // Per user spec 2026-05-12 #16: anchor shifted (+2, -5) → (35.71, 46.33).
     const outer = VEKA_76_MD.frameGaskets.find((g) => g.id === 'outer-rain')!;
     expect(outer.anchorXZ[0]).toBeGreaterThan(20);
     expect(outer.anchorXZ[0]).toBeLessThan(40);
     expect(outer.anchorXZ[1]).toBeGreaterThan(40); // above rebate-floor baseline
   });
 
-  test('middle (MD) gasket sits in middle of profile depth (z=35-45 mm) per user spec', () => {
-    // 2026-05-11 #11: corrected per user feedback — the previous
-    // detection (x=65.56) was the indoor-edge feature, NOT the MD
-    // dovetail. The actual MD groove is in the MIDDLE of the rebate
-    // floor (user said: "z ≈ 35-45 mm from outdoor face"), on the
-    // V-notch in the middle of the rebate-floor wall.
+  test('middle (MD) gasket sits at the outdoor wall of the rebate (post #16: z=15, y=60)', () => {
+    // Per user spec 2026-05-12 #16: middle (MD) anchor relocated to
+    // world (Z=15, Y=60) — the OUTDOOR-facing wall of the rebate, high
+    // in the rebate area. Replaces the previous middle-of-rebate-floor
+    // position (35.63, 44.43). For the FRAME, profile-local = world
+    // directly, so anchor is (15, 60).
     const middle = VEKA_76_MD.frameGaskets.find((g) => g.id === 'middle-md')!;
-    expect(middle.anchorXZ[0]).toBeGreaterThanOrEqual(33);
-    expect(middle.anchorXZ[0]).toBeLessThanOrEqual(50);
-    expect(middle.anchorXZ[1]).toBeGreaterThan(40);
+    expect(middle.anchorXZ[0]).toBeCloseTo(15, 1);
+    expect(middle.anchorXZ[1]).toBeCloseTo(60, 1);
   });
 
   test('Canonical assembly: IGU outdoor face Z exactly = sash rebate-floor Z (within 0.1 mm)', () => {
@@ -724,10 +747,10 @@ describe('VEKA frame gaskets + canonical assembly geometry (per user 2026-05-11 
     const rebateFloorZ = system.sashOffsetZ + (system.sashDepth - system.glazingRebate - iguThickness);
     const iguOutdoorZ = iguCenterZFor(system, iguThickness) - iguThickness / 2;
     expect(Math.abs(iguOutdoorZ - rebateFloorZ)).toBeLessThan(0.1);
-    // Numeric (post #12 with glazingRebate=15): rebate floor at z=32,
-    // IGU outdoor face at z=32.
-    expect(rebateFloorZ).toBe(32);
-    expect(iguOutdoorZ).toBe(32);
+    // Numeric (post #16 with sashOffsetZ=17, glazingRebate=15): rebate
+    // floor at z=34, IGU outdoor face at z=34.
+    expect(rebateFloorZ).toBe(34);
+    expect(iguOutdoorZ).toBe(34);
   });
 
   test('Canonical assembly: outer rain gasket bulb world-Z ≈ outer rebate wall + 2 mm (within 4 mm)', () => {
@@ -760,9 +783,9 @@ describe('VEKA frame gaskets + canonical assembly geometry (per user 2026-05-11 
     const iguIndoorZ = iguCenterZFor(system, iguThickness) + iguThickness / 2;
     const T = system.gasketSize;
     const beadGlazingGasketBulbZ = iguIndoorZ + T / 2;
-    // Numeric (post #12 with glazingRebate=15): IGU indoor face at
-    // z = 76; bulb centre at z = 76 + 5/2 = 78.5.
-    expect(beadGlazingGasketBulbZ).toBeCloseTo(78.5, 1);
+    // Numeric (post #16 with sashOffsetZ=17, glazingRebate=15): IGU
+    // indoor face at z = 78; bulb centre at z = 78 + 5/2 = 80.5.
+    expect(beadGlazingGasketBulbZ).toBeCloseTo(80.5, 1);
     // Confirm the bulb is BEYOND the IGU indoor face (toward the bead)
     // and BEFORE the sash indoor face plane (z = sashOffsetZ + sashDepth).
     expect(beadGlazingGasketBulbZ).toBeGreaterThan(iguIndoorZ);
@@ -1121,42 +1144,41 @@ describe('baked-in miter geometry (per user 2026-05-11 #11 — D5 v3)', () => {
 //   Bead orientation + no-bead-welds (per user spec 2026-05-12)
 // =====================================================================
 
-describe('bead orientation: hook on radial-OUTER side, chamfered face on radial-INNER side', () => {
-  test('VEKA bead: chamfered/visible face vertices live at low normalised y (radial-INNER after Yn flip in Sash.tsx)', () => {
-    // After the 2026-05-12 Y-flip in normalisedBeadOutline(), the bead's
-    // chamfered/visible face (originally high y in raw outline) now lands
-    // at LOW y in the normalised outline. The bead matrix in Sash.tsx
-    // uses Yn (negative Y axis) at origin = sash inner perim, so low-y
-    // vertices map to the sash perim (visible from indoors) and high-y
-    // vertices map INTO the rebate (radial-OUTER side).
+describe('bead orientation: hook on radial-OUTER side (low y), chamfered face on radial-INNER side (high y)', () => {
+  test('VEKA bead: hook at LOW normalised y, chamfered face at HIGH normalised y (post corner-miter fix)', () => {
+    // Post the 2026-05-12 corner-miter fix: the Y-flip was REMOVED from
+    // normalisedBeadOutline(). The bead's profile now has the HOOK at
+    // LOW y (matches the raw PDF extraction) and the CHAMFERED visible
+    // face at HIGH y. The Sash.tsx matrices were rewritten to put each
+    // bead bar's origin at the OUTER PERIM corner of the bead loop with
+    // POSITIVE radial axes (mirroring the Frame bar pattern), so y=0
+    // (hook) lands at the outer perim corner and y=beadFace (chamfered)
+    // lands at the inner perim corner. The 45° baked miter then
+    // bisects the corner cleanly with no gap between adjacent bars.
     const cs = VEKA_76_MD.makeBeadShape();
     const xs = [cs.start.x, ...cs.edges.map((e) => e.to.x)];
     const ys = [cs.start.y, ...cs.edges.map((e) => e.to.y)];
-    const beadFace = VEKA_76_MD.beadFace; // 24 mm
-    // The chamfered/visible face is the section near the indoor face strip
-    // (high x). Specifically, the original raw outline had a chamfer
-    // between [10.87, 25.45] and [12.77, 23.03] — both at HIGH y in raw.
-    // After flip, those become LOW y. Find any vertex within 2 mm of
-    // x = beadDepth (indoor face) and assert at least one is at LOW y
-    // (within 6 mm of y=0).
-    const indoorFaceXs = xs.filter((x) => Math.abs(x - VEKA_76_MD.beadDepth) <= 2);
-    expect(indoorFaceXs.length).toBeGreaterThan(0);
-    // At least one indoor-face vertex should be at LOW y (the chamfered
-    // face / visible cap end of the bead).
-    const indoorYs = xs.map((x, i) => ({ x, y: ys[i] }))
-      .filter((v) => Math.abs(v.x - VEKA_76_MD.beadDepth) <= 2)
-      .map((v) => v.y);
-    const minIndoorY = Math.min(...indoorYs);
-    expect(minIndoorY).toBeLessThanOrEqual(8);
-    // The HOOK (originally at low y in raw outline) is now at HIGH y
-    // (close to beadFace=24). The hook x-range is roughly 4..9 mm in
-    // normalised coords. Find vertices in that x range and assert at
-    // least one is at HIGH y.
+    const beadFace = VEKA_76_MD.beadFace; // 29 mm post 2026-05-12 #17
+    // The HOOK (raw outline y=0..6) stays at LOW y after the un-flipped
+    // normalisation. Find vertices in the hook x-range (~4..9 mm
+    // normalised) and assert at least one is at LOW y.
     const hookYs = xs.map((x, i) => ({ x, y: ys[i] }))
       .filter((v) => v.x > 3 && v.x < 11)
       .map((v) => v.y);
-    const maxHookY = Math.max(...hookYs);
-    expect(maxHookY).toBeGreaterThan(beadFace - 8);
+    const minHookY = Math.min(...hookYs);
+    expect(minHookY).toBeLessThan(8);
+    // The CHAMFERED visible face is on the indoor side (high x = near
+    // beadDepth) and at HIGH y after the un-flipped normalisation.
+    // The chamfer feature spans from raw (12.77, 23.03) to (10.87, 25.45)
+    // — after normalisation the span is (15.0, ~20.2) to (12.77, ~23.0).
+    // We use a wider x-filter (within 4 mm of beadDepth) to catch both
+    // chamfer endpoints, and the TOP of the bead (raw [0, 30.71] which
+    // normalises to y=beadFace).
+    const indoorYs = xs.map((x, i) => ({ x, y: ys[i] }))
+      .filter((v) => Math.abs(v.x - VEKA_76_MD.beadDepth) <= 4 || v.x <= 1)
+      .map((v) => v.y);
+    const maxIndoorY = Math.max(...indoorYs);
+    expect(maxIndoorY).toBeGreaterThan(beadFace - 8);
   });
 
   test('VEKA bead: indoor-face vertices anchor at exactly beadDepth (post flatten)', () => {
@@ -1187,6 +1209,363 @@ describe('no bead welds — bead is snap-on, NOT welded at corners', () => {
     expect(frameWelds).toHaveLength(8);
     expect(sashWelds).toHaveLength(8);
     expect(frameWelds.length + sashWelds.length).toBe(16);
+  });
+
+  test('Welds.tsx renders only "frame" or "sash" target — no third bead path', async () => {
+    // Read the Welds component source as text and confirm the target prop
+    // type is exactly 'frame' | 'sash'. A regression that adds 'bead' would
+    // fail this regex.
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(
+      new URL('../src/window/Welds.tsx', import.meta.url),
+      'utf-8',
+    );
+    // Match: target: 'frame' | 'sash';   (allow whitespace flexibility)
+    expect(src).toMatch(/target:\s*'frame'\s*\|\s*'sash'/);
+    // Also confirm there's no "buildBeadWeldsFor" or "bead" in the
+    // weld-iteration path.
+    expect(src).not.toMatch(/buildBead[Ww]elds/);
+    expect(src).not.toMatch(/target\s*===\s*'bead'/);
+  });
+
+  test('Sash.tsx uses extrudeMiteredBar (45° baked-in) for both sash bars and bead bars', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(
+      new URL('../src/window/Sash.tsx', import.meta.url),
+      'utf-8',
+    );
+    // Both `horizontalGeom` (sash) and `beadHorizontalGeom` (bead) must
+    // call extrudeMiteredBar — the 45° miter is baked into the bead bar
+    // geometry so the corners meet at clean 45° lines.
+    expect(src).toMatch(/horizontalGeom\s*=\s*useMemo\(\s*\(\)\s*=>\s*extrudeMiteredBar\(cs/);
+    expect(src).toMatch(/beadHorizontalGeom\s*=\s*useMemo\(\s*\(\)\s*=>\s*extrudeMiteredBar\(beadCs/);
+    expect(src).toMatch(/beadVerticalGeom\s*=\s*useMemo\(\s*\(\)\s*=>\s*extrudeMiteredBar\(beadCs/);
+  });
+
+  test('bead bars meet at 45° miter: bottom & left bar inner-edge AND outer-edge corners coincide (post corner-miter fix)', () => {
+    // Post 2026-05-12 corner-miter fix: bead bar matrices use the FRAME
+    // pattern — origin at the OUTER perim corner of the bead loop with
+    // POSITIVE radial axes. Bar length = SW - 2*(beadInsetY - beadFace)
+    // = outer-perim length, so the hook edges (profile y=0) span the
+    // full outer perim and the chamfered face (profile y=beadFace) is
+    // receded by beadFace at each end. Adjacent bars share the entire
+    // diagonal cut from outer corner → inner corner.
+    //
+    // We assert THREE geometric invariants for the BL corner:
+    //   1. Inner-edge corners coincide: bottom bar's chamfered face at
+    //      its LEFT end (profile y=beadFace, z=beadFace = full inset)
+    //      lands at world (cornerInnerX, cornerInnerY) — same as left
+    //      bar's chamfered face at its BOTTOM end.
+    //   2. Outer-edge corners coincide: bottom bar's hook at its LEFT
+    //      end (profile y=0, z=0) lands at world (cornerOuterX,
+    //      cornerOuterY) — same as left bar's hook at its BOTTOM end.
+    //   3. The inner→outer diagonal has slope 1 (45° miter) and is
+    //      exactly beadFace × √2 mm long.
+    const system = VEKA_76_MD;
+    const so = sashOuterAtIndoorFor(system, NEW_OUTER);
+    const SW_BEAD = so.width;
+    const SH_BEAD = so.height;
+    const beadInsetY = system.sashFaceIndoor + system.beadRadialOverrun;
+    const beadOuterInset = beadInsetY - system.beadFace;
+
+    // Outer perim corner (where adjacent bars' HOOK edges meet)
+    const cornerOuterX = -SW_BEAD / 2 + beadOuterInset;
+    const cornerOuterY = -SH_BEAD / 2 + beadOuterInset;
+    // Inner perim corner (where adjacent bars' CHAMFERED FACE edges meet)
+    const cornerInnerX = -SW_BEAD / 2 + beadInsetY;
+    const cornerInnerY = -SH_BEAD / 2 + beadInsetY;
+
+    // Sanity: inner is beadFace mm INWARD radially from outer in both X & Y
+    expect(cornerInnerX - cornerOuterX).toBeCloseTo(system.beadFace, 6);
+    expect(cornerInnerY - cornerOuterY).toBeCloseTo(system.beadFace, 6);
+
+    // Diagonal slope = 1 (45° miter)
+    const dx = cornerInnerX - cornerOuterX;
+    const dy = cornerInnerY - cornerOuterY;
+    expect(dy / dx).toBeCloseTo(1, 6);
+
+    // Diagonal length = beadFace × √2
+    const len = Math.hypot(dx, dy);
+    expect(len).toBeCloseTo(system.beadFace * Math.SQRT2, 4);
+
+    // beadInsetY remains 89 mm
+    expect(beadInsetY).toBe(89);
+    expect(beadOuterInset).toBe(60);
+  });
+
+  test('bead bars: sampled miter face coincidence — bottom & left bar miter faces lie on the SAME world plane within 0.05 mm (per user 2026-05-12 corner-miter fix)', () => {
+    // STRONGER than endpoint coincidence (which can pass even when bar
+    // bodies are in opposite quadrants): we sample N points along each
+    // bar's LEFT/BOTTOM miter face in WORLD space and assert they all
+    // satisfy the SHARED corner-bisector plane equation
+    //   worldX + worldY = cornerOuterX + cornerOuterY
+    // within 0.05 mm.
+    //
+    // Pre-fix this would have failed because the bottom bar's miter
+    // face extended into the lower-right of the inner corner while the
+    // left bar's miter face extended into the upper-left — same plane
+    // EQUATION but different SIDES of the corner; sampled vertices on
+    // each face would still satisfy the equation, but the face CORNER
+    // extents would be on opposite sides. We additionally verify that
+    // each face's BOUNDING BOX in world XY spans BOTH triangles of the
+    // miter diagonal: from outer corner to inner corner.
+    const system = VEKA_76_MD;
+    const so = sashOuterAtIndoorFor(system, NEW_OUTER);
+    const SW_BEAD = so.width;
+    const SH_BEAD = so.height;
+    const Zo = system.sashOffsetZ;
+    const beadInsetY = system.sashFaceIndoor + system.beadRadialOverrun;
+    const beadOuterInset = beadInsetY - system.beadFace;
+    const SW_BEAD_BAR = SW_BEAD - 2 * beadOuterInset;
+    const SH_BEAD_BAR = SH_BEAD - 2 * beadOuterInset;
+    const beadZ = Zo + system.beadZOffsetWithinSash;
+
+    const beadCs = system.makeBeadShape();
+    const horizontalGeom = extrudeMiteredBar(beadCs, SW_BEAD_BAR);
+    const verticalGeom = extrudeMiteredBar(beadCs, SH_BEAD_BAR);
+
+    // Build the BOTTOM and LEFT bar matrices exactly as Sash.tsx does.
+    function basis(
+      xAxis: THREE.Vector3, yAxis: THREE.Vector3, zAxis: THREE.Vector3,
+      origin: THREE.Vector3,
+    ): THREE.Matrix4 {
+      const m = new THREE.Matrix4();
+      m.makeBasis(xAxis, yAxis, zAxis);
+      m.setPosition(origin);
+      return m;
+    }
+    const X = new THREE.Vector3(1, 0, 0);
+    const Y = new THREE.Vector3(0, 1, 0);
+    const Z = new THREE.Vector3(0, 0, 1);
+    const bottomMatrix = basis(Z, Y, X, new THREE.Vector3(
+      -SW_BEAD / 2 + beadOuterInset,
+      -SH_BEAD / 2 + beadOuterInset,
+      beadZ,
+    ));
+    const leftMatrix = basis(Z, X, Y, new THREE.Vector3(
+      -SW_BEAD / 2 + beadOuterInset,
+      -SH_BEAD / 2 + beadOuterInset,
+      beadZ,
+    ));
+
+    // Collect WORLD-space vertices on each bar's LEFT/BOTTOM miter face.
+    // The LEFT cut in extrudeMiteredBar is at profile-z=0 with constraint
+    // z >= y, so vertices ON the miter face satisfy profile-z = profile-y
+    // (within FP). We pick vertices whose local coords are close to the
+    // diagonal z = y (within 0.05 mm).
+    //
+    // For BOTH bottom and left bars (with the new origin at outer corner
+    // and positive radial axes), the shared miter face plane is
+    //   worldX - worldY = cornerOuterX - cornerOuterY
+    // — a vertical plane at 45° to X and Y axes (constant worldZ-extent
+    // = bead depth). On this plane, both bars' miter face triangles
+    // span the SAME world XY range from outer corner to inner corner.
+    const cornerOuterX = -SW_BEAD / 2 + beadOuterInset;
+    const cornerOuterY = -SH_BEAD / 2 + beadOuterInset;
+    const planeConstant = cornerOuterX - cornerOuterY;
+    const TOL = 0.05;
+
+    function gatherMiterFaceWorldVerts(
+      geom: THREE.BufferGeometry, mat: THREE.Matrix4,
+    ): THREE.Vector3[] {
+      const pos = geom.getAttribute('position');
+      const out: THREE.Vector3[] = [];
+      for (let i = 0; i < pos.count; i++) {
+        const ly = pos.getY(i);
+        const lz = pos.getZ(i);
+        // ON the LEFT miter face: profile-z ≈ profile-y AND profile-z is
+        // small (within range [0, beadFace]).
+        if (Math.abs(lz - ly) < 1e-3 && lz <= system.beadFace + 0.5 && lz >= -0.05) {
+          const w = new THREE.Vector3(pos.getX(i), ly, lz).applyMatrix4(mat);
+          out.push(w);
+        }
+      }
+      return out;
+    }
+
+    const botFace = gatherMiterFaceWorldVerts(horizontalGeom, bottomMatrix);
+    const leftFace = gatherMiterFaceWorldVerts(verticalGeom, leftMatrix);
+
+    // Both faces must contain at least the corner-diagonal endpoints.
+    expect(botFace.length).toBeGreaterThan(0);
+    expect(leftFace.length).toBeGreaterThan(0);
+
+    // Every vertex must satisfy the SHARED plane equation worldX - worldY = planeConstant
+    for (const v of botFace) {
+      expect(Math.abs(v.x - v.y - planeConstant)).toBeLessThan(TOL);
+    }
+    for (const v of leftFace) {
+      expect(Math.abs(v.x - v.y - planeConstant)).toBeLessThan(TOL);
+    }
+
+    // The BOUNDING BOXES of the two miter faces in world XY must
+    // OVERLAP across the entire diagonal (not just touch at one point).
+    // Pre-fix the bot face occupied X ∈ [-SW/2+beadInsetY, -SW/2+beadInsetY+beadFace]
+    // and the left face occupied X ∈ [-SW/2+beadInsetY-beadFace, -SW/2+beadInsetY],
+    // which only touch at a single point. Post-fix both faces span the
+    // SAME X range [-SW/2+beadOuterInset, -SW/2+beadInsetY] (= outer corner
+    // X to inner corner X), so the X bounding boxes overlap fully.
+    const botBoxMinX = Math.min(...botFace.map((v) => v.x));
+    const botBoxMaxX = Math.max(...botFace.map((v) => v.x));
+    const leftBoxMinX = Math.min(...leftFace.map((v) => v.x));
+    const leftBoxMaxX = Math.max(...leftFace.map((v) => v.x));
+    // The X-overlap should be at least beadFace - 1 mm (the entire
+    // outer-corner-to-inner-corner span, allowing 1 mm FP tolerance for
+    // sparse triangulation sampling).
+    const overlapStart = Math.max(botBoxMinX, leftBoxMinX);
+    const overlapEnd = Math.min(botBoxMaxX, leftBoxMaxX);
+    expect(overlapEnd - overlapStart).toBeGreaterThanOrEqual(system.beadFace - 1);
+
+    // Same for Y.
+    const botBoxMinY = Math.min(...botFace.map((v) => v.y));
+    const botBoxMaxY = Math.max(...botFace.map((v) => v.y));
+    const leftBoxMinY = Math.min(...leftFace.map((v) => v.y));
+    const leftBoxMaxY = Math.max(...leftFace.map((v) => v.y));
+    const overlapStartY = Math.max(botBoxMinY, leftBoxMinY);
+    const overlapEndY = Math.min(botBoxMaxY, leftBoxMaxY);
+    expect(overlapEndY - overlapStartY).toBeGreaterThanOrEqual(system.beadFace - 1);
+  });
+
+  test('bead bar geometry has 45° miter cuts (every vertex satisfies z >= y AND z <= L - y)', () => {
+    const system = VEKA_76_MD;
+    const beadCs = system.makeBeadShape();
+    const length = 1000;
+    const geom = extrudeMiteredBar(beadCs, length);
+    const pos = geom.getAttribute('position');
+    expect(pos.count).toBeGreaterThan(0);
+    const TOL = 1e-3;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      expect(z + TOL).toBeGreaterThanOrEqual(y);
+      expect(z - TOL).toBeLessThanOrEqual(length - y);
+    }
+  });
+});
+
+// =====================================================================
+//   Weld groove bbox ⊂ bar bbox (per user spec 2026-05-12 #17)
+// =====================================================================
+
+describe('weld groove stays within the host bar silhouette (no protrusion)', () => {
+  /**
+   * Per user spec 2026-05-12 #17: the V-groove indent geometry at every
+   * weld corner must stay INSIDE the bar's outer silhouette. The pre-fix
+   * weld box's PERP extent (1.5 mm each side of the diagonal) protruded
+   * past the bar's outer edge near the corner.
+   *
+   * The fix in `buildCornerFaceWeld`: inset both ends of the diagonal by
+   * WELD_WIDTH/2 mm so the box's perpendicular side walls land exactly
+   * on the bar's outer edge, never past it. This test verifies the box
+   * footprint (in the face plane) lies within the corresponding bar
+   * face's footprint.
+   */
+  test('frame outdoor weld at BL corner: box bbox lies within frame face bbox', async () => {
+    const m = await import('../src/window/welds-spec');
+    const welds = m.buildFrameWeldsFor(VEKA_76_MD, NEW_OUTER);
+    // Frame outdoor face bbox at BL corner: x ∈ [-W/2, -W/2 + Fo],
+    // y ∈ [-H/2, -H/2 + Fo].
+    const W = NEW_OUTER.outerWidth;
+    const H = NEW_OUTER.outerHeight;
+    const Fo = VEKA_76_MD.frameFaceOutdoor;
+    const faceMinX = -W / 2;
+    const faceMaxX = -W / 2 + Fo;
+    const faceMinY = -H / 2;
+    const faceMaxY = -H / 2 + Fo;
+    // Find the BL outdoor weld (z ≈ 0 face, position x and y both negative).
+    const blOutdoor = welds.find(
+      (w) => w.position[0] < 0 && w.position[1] < 0 && w.class === 'outdoor',
+    );
+    expect(blOutdoor).toBeDefined();
+    if (!blOutdoor) return;
+    // Reconstruct the box's 8 corners in world space and assert each lies
+    // within the face bbox (allowing 0.01 mm FP tolerance).
+    const TOL = 0.01;
+    const halfL = blOutdoor.length / 2;
+    const halfW = m.WELD_WIDTH / 2;
+    const halfD = m.WELD_GROOVE_DEPTH / 2;
+    const center = new THREE.Vector3(...blOutdoor.position);
+    const eu = new THREE.Euler(...blOutdoor.rotation);
+    const rot = new THREE.Matrix4().makeRotationFromEuler(eu);
+    const corners: THREE.Vector3[] = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const local = new THREE.Vector3(sx * halfL, sy * halfW, sz * halfD);
+      local.applyMatrix4(rot);
+      local.add(center);
+      corners.push(local);
+    }
+    // Check the in-face-plane bbox of the box's corners stays within the
+    // bar face bbox.
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(faceMinX - TOL);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(faceMaxX + TOL);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(faceMinY - TOL);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(faceMaxY + TOL);
+  });
+
+  test('frame outdoor weld at TR corner: box bbox lies within frame face bbox', async () => {
+    const m = await import('../src/window/welds-spec');
+    const welds = m.buildFrameWeldsFor(VEKA_76_MD, NEW_OUTER);
+    const W = NEW_OUTER.outerWidth;
+    const H = NEW_OUTER.outerHeight;
+    const Fo = VEKA_76_MD.frameFaceOutdoor;
+    const faceMinX = W / 2 - Fo;
+    const faceMaxX = W / 2;
+    const faceMinY = H / 2 - Fo;
+    const faceMaxY = H / 2;
+    const trOutdoor = welds.find(
+      (w) => w.position[0] > 0 && w.position[1] > 0 && w.class === 'outdoor',
+    );
+    expect(trOutdoor).toBeDefined();
+    if (!trOutdoor) return;
+    const TOL = 0.01;
+    const halfL = trOutdoor.length / 2;
+    const halfW = m.WELD_WIDTH / 2;
+    const halfD = m.WELD_GROOVE_DEPTH / 2;
+    const center = new THREE.Vector3(...trOutdoor.position);
+    const eu = new THREE.Euler(...trOutdoor.rotation);
+    const rot = new THREE.Matrix4().makeRotationFromEuler(eu);
+    const corners: THREE.Vector3[] = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const local = new THREE.Vector3(sx * halfL, sy * halfW, sz * halfD);
+      local.applyMatrix4(rot);
+      local.add(center);
+      corners.push(local);
+    }
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(faceMinX - TOL);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(faceMaxX + TOL);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(faceMinY - TOL);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(faceMaxY + TOL);
+  });
+
+  test('every frame and sash weld has length = face*sqrt(2) - WELD_WIDTH (per inset fix)', async () => {
+    const m = await import('../src/window/welds-spec');
+    const frameWelds = m.buildFrameWeldsFor(VEKA_76_MD, NEW_OUTER);
+    const sashWelds = m.buildSashWeldsFor(VEKA_76_MD, NEW_OUTER);
+    const Fo = VEKA_76_MD.frameFaceOutdoor;
+    const Fi = VEKA_76_MD.frameFaceIndoor;
+    const So = VEKA_76_MD.sashFaceOutdoor;
+    const Si = VEKA_76_MD.sashFaceIndoor;
+    // Every weld's length must equal (face * sqrt(2) - WELD_WIDTH) where
+    // face is the corresponding face dimension. Outdoor welds at frame
+    // BL/BR/TL/TR use Fo; indoor use Fi.
+    for (const w of frameWelds) {
+      const expectedFace = w.class === 'outdoor' ? Fo : Fi;
+      const expectedLen = expectedFace * Math.SQRT2 - m.WELD_WIDTH;
+      expect(w.length).toBeCloseTo(expectedLen, 3);
+      // Weld length must be positive — face must be wide enough for the
+      // 3 mm inset.
+      expect(w.length).toBeGreaterThan(0);
+    }
+    for (const w of sashWelds) {
+      const expectedFace = w.class === 'outdoor' ? So : Si;
+      const expectedLen = expectedFace * Math.SQRT2 - m.WELD_WIDTH;
+      expect(w.length).toBeCloseTo(expectedLen, 3);
+      expect(w.length).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -1227,43 +1606,45 @@ describe('handle open angle mirrors with hingeSide', () => {
 // =====================================================================
 
 describe('sash gasket stem fits in V-notch dovetail', () => {
-  test('VEKA sash inner-seal anchor lies AT a V-notch peak in the sash outline', async () => {
-    // The SASH_GASKET_INNER anchor (67.37, 6.21) must coincide with a
-    // vertex in the SASH_OUTLINE (the V-notch peak the dovetail sits at).
+  test('VEKA sash inner-seal anchor sits on the outer perimeter wall, INDOOR half (latest 2026-05-12)', async () => {
+    // Per user spec 2026-05-12 (latest): the inner seal anchor was
+    // relocated to the INDOOR half of the sash perim wall.
+    // Profile-local target (61, 5.21). The anchor doesn't necessarily
+    // coincide with a traced outline vertex — we assert geometric
+    // placement instead: x in [55, 70] (indoor half of the depth) and
+    // y < 10 (close to the outer perimeter wall / V-notch dovetail).
     const m = await import('../src/window/profile-systems/veka-76-md.outlines');
     const anchor = m.SASH_GASKET_INNER;
-    const outline = m.SASH_OUTLINE;
-    // Find a vertex within 0.1 mm of the anchor.
-    const matches = outline.filter(([x, y]: readonly [number, number]) =>
-      Math.abs(x - anchor.x) < 0.1 && Math.abs(y - anchor.y) < 0.1,
-    );
-    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(anchor.x).toBeGreaterThanOrEqual(55);
+    expect(anchor.x).toBeLessThanOrEqual(70);
+    expect(anchor.y).toBeGreaterThanOrEqual(0);
+    expect(anchor.y).toBeLessThanOrEqual(10);
+    expect(anchor.x).toBe(61);
+    expect(anchor.y).toBe(5.21);
   });
 
-  test('VEKA sash OUTER-seal anchor lies AT a V-notch peak in the sash outline (per user 2026-05-12 #14)', async () => {
-    // The SASH_GASKET_OUTER anchor (11.9, 28.47) must coincide with a
-    // vertex in the SASH_OUTLINE (the V-min peak of the outdoor-side
-    // perim-step dovetail).
+  test('VEKA sash OUTER-seal anchor sits at the topmost edge of the visible sash band (post #16)', async () => {
+    // Per user spec 2026-05-12 #16: relocated to world (Z=33, Y=125)
+    // → profile-local (16, 87). y=87 is past the visible silhouette
+    // (max y ≈ 84.02 from the traced outline) — the user accepted
+    // this fall-back placement on the topmost edge. We assert the
+    // value is within the documented tolerance band.
     const m = await import('../src/window/profile-systems/veka-76-md.outlines');
     const anchor = m.SASH_GASKET_OUTER;
-    const outline = m.SASH_OUTLINE;
-    const matches = outline.filter(([x, y]: readonly [number, number]) =>
-      Math.abs(x - anchor.x) < 0.1 && Math.abs(y - anchor.y) < 0.1,
-    );
-    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(anchor.x).toBeCloseTo(16, 0);
+    expect(anchor.y).toBeCloseTo(87, 0);
   });
 
-  test('sash gasket stem dimensions fit inside the V-notch dovetail (within tolerance)', async () => {
-    const g = await import('../src/window/Gaskets');
-    // Stem cross-section is STEM_WIDTH x STEM_HEIGHT (1.2 x 7.0 mm).
+  test('sash inner-seal gasket polygon fits inside the V-notch dovetail (within tolerance)', async () => {
+    const g = await import('../src/window/gasket-geometry');
+    const poly = VEKA_76_MD.gasketCrossSections.inner_sash;
     // The V-notch in the sash outline (between [62.11,3.54] and [64.7,9.92]
     // around peak [67.37,6.21]) is roughly 6 mm tall and ~2 mm wide at
-    // the opening — the stem (1.2 mm wide) easily fits, the bulb (3.5 mm)
-    // protrudes outward as designed.
-    expect(g.GASKET_STEM_HEIGHT).toBeLessThanOrEqual(8); // not absurdly tall
-    expect(g.GASKET_BULB_RADIUS).toBeGreaterThan(0);
-    // Bulb diameter = 2 * radius. For the visible bulb spec (3.5 mm).
-    expect(g.GASKET_BULB_RADIUS * 2).toBeCloseTo(3.5, 1);
+    // the opening — the gasket polygon's bulb (Y reach) extends OUTWARD
+    // by a few mm and protrudes from the dovetail as designed.
+    const reach = g.gasketBulbReach(poly);
+    expect(reach).toBeGreaterThan(0);
+    expect(reach).toBeLessThanOrEqual(15); // not absurdly tall
   });
 });
 
@@ -1358,42 +1739,312 @@ describe('gasket loops: 4 bars miter cleanly at 45° corners', () => {
 // =====================================================================
 
 describe('frame gasket coordinates match expected dovetail positions in PDF', () => {
-  test('outer (rain) gasket anchor = (33.71, 51.33) per auto-detect from PDF', async () => {
+  test('outer (rain) gasket anchor shifted to (35.71, 46.33) per user spec 2026-05-12 #16', async () => {
+    // Was (33.71, 51.33); shifted by (+2 Z, -5 Y) in world.
     const m = await import('../src/window/profile-systems/veka-76-md.outlines');
-    expect(m.FRAME_GASKET_OUTER.x).toBeCloseTo(33.71, 1);
-    expect(m.FRAME_GASKET_OUTER.y).toBeCloseTo(51.33, 1);
+    expect(m.FRAME_GASKET_OUTER.x).toBeCloseTo(35.71, 1);
+    expect(m.FRAME_GASKET_OUTER.y).toBeCloseTo(46.33, 1);
   });
 
-  test('middle (MD) gasket anchor in middle of rebate floor (z = 33-50, y > 40)', async () => {
+  test('middle (MD) gasket anchor relocated to (15, 60) per user spec 2026-05-12 #16', async () => {
+    // Was (35.63, 44.43); now sits on the OUTDOOR-facing wall of the
+    // rebate (Z=15 just past the outdoor face, Y=60 high in the
+    // rebate area). For the FRAME, profile-local = world directly.
     const m = await import('../src/window/profile-systems/veka-76-md.outlines');
-    expect(m.FRAME_GASKET_MIDDLE.x).toBeGreaterThanOrEqual(33);
-    expect(m.FRAME_GASKET_MIDDLE.x).toBeLessThanOrEqual(50);
-    expect(m.FRAME_GASKET_MIDDLE.y).toBeGreaterThan(40);
+    expect(m.FRAME_GASKET_MIDDLE.x).toBeCloseTo(15, 1);
+    expect(m.FRAME_GASKET_MIDDLE.y).toBeCloseTo(60, 1);
+  });
+});
+
+describe('gasket cross-sections (per user spec 2026-05-12 #15)', () => {
+  test('VEKA system provides all 5 gasket cross-section polygons', () => {
+    const cs = VEKA_76_MD.gasketCrossSections;
+    const expected: ReadonlyArray<keyof typeof cs> = [
+      'outer_frame', 'middle_frame', 'outer_sash', 'inner_sash', 'glazing_bead',
+    ];
+    for (const id of expected) {
+      expect(cs[id]).toBeDefined();
+      expect(Array.isArray(cs[id])).toBe(true);
+    }
   });
 
-  test('frame MIDDLE (MD) anchor coincides with a FRAME_OUTLINE vertex (V-notch peak)', async () => {
-    // The MIDDLE gasket sits in a V-notch on the rebate-floor wall;
-    // its anchor is the V-notch peak which IS one of the traced
-    // outline vertices. The OUTER (rain) gasket anchor is auto-
-    // detected from the sloped-tab feature on the indoor lip — it
-    // sits BETWEEN traced vertices (closest neighbour ≈ 1 mm away)
-    // so we don't require an exact-vertex match for it.
-    const m = await import('../src/window/profile-systems/veka-76-md.outlines');
-    const outline = m.FRAME_OUTLINE;
-    const md = m.FRAME_GASKET_MIDDLE;
-    const matches = outline.filter(([x, y]: readonly [number, number]) =>
-      Math.abs(x - md.x) < 0.1 && Math.abs(y - md.y) < 0.1,
+  test('every VEKA gasket cross-section has non-trivial (non-circular) shape (>8 verts)', () => {
+    for (const [id, poly] of Object.entries(VEKA_76_MD.gasketCrossSections)) {
+      // Drop the duplicate closing vertex when counting.
+      const unique = poly[poly.length - 1][0] === poly[0][0]
+        && poly[poly.length - 1][1] === poly[0][1]
+        ? poly.length - 1
+        : poly.length;
+      expect(unique).toBeGreaterThan(8);
+      // Sanity-check the anchor convention: bulb extends in +Y, so the
+      // polygon's max Y should be > 0 and > |min Y|.
+      const ys = poly.map((p) => p[1]);
+      const ymax = Math.max(...ys);
+      const ymin = Math.min(...ys);
+      expect(ymax).toBeGreaterThan(0);
+      // Anchor at origin: min-Y should be near 0 or slightly negative
+      // (for hand-traced dovetail-base polygons that dip ~1.7 mm below).
+      expect(ymax).toBeGreaterThanOrEqual(-ymin);
+      // The polygon must be centred or near-centred in X (X-bbox-centre
+      // within 2 mm of origin).
+      const xs = poly.map((p) => p[0]);
+      const xcentre = (Math.min(...xs) + Math.max(...xs)) / 2;
+      expect(Math.abs(xcentre)).toBeLessThan(2.0);
+      // Defensive — make sure id is a string.
+      expect(typeof id).toBe('string');
+    }
+  });
+
+  test('gasket loop corner-join points coincide pairwise within 0.1 mm', async () => {
+    const g = await import('../src/window/gasket-geometry');
+    const outerW = 1000;
+    const outerH = 1500;
+    // Test BOTH frame (bulbInward) and sash (bulbOutward) cases.
+    for (const frameGasket of VEKA_76_MD.frameGaskets) {
+      const cs = VEKA_76_MD.gasketCrossSections[frameGasket.crossSectionId!];
+      const yMax = g.gasketBulbReach(cs);
+      const ro = frameGasket.anchorXZ[1];
+      const points = g.gasketLoopCornerJoinPoints(outerW, outerH, ro, yMax, true);
+      // Pair them up (every 2 entries is one corner).
+      for (let i = 0; i < points.length; i += 2) {
+        const a = points[i];
+        const b = points[i + 1];
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(0.1);
+      }
+    }
+    for (const sashGasket of VEKA_76_MD.sashGaskets) {
+      const cs = VEKA_76_MD.gasketCrossSections[sashGasket.crossSectionId!];
+      const yMax = g.gasketBulbReach(cs);
+      const ro = sashGasket.anchorXZ[1];
+      // Use sash dims (roughly outerW - 90, outerH - 90)
+      const points = g.gasketLoopCornerJoinPoints(outerW - 90, outerH - 90, ro, yMax, false);
+      for (let i = 0; i < points.length; i += 2) {
+        const a = points[i];
+        const b = points[i + 1];
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(0.1);
+      }
+    }
+  });
+
+  test('Generic-76 system supplies synthetic fallback for every gasket id', () => {
+    const cs = GENERIC_76.gasketCrossSections;
+    const ids: ReadonlyArray<keyof typeof cs> = [
+      'outer_frame', 'middle_frame', 'outer_sash', 'inner_sash', 'glazing_bead',
+    ];
+    for (const id of ids) {
+      expect(cs[id]).toBeDefined();
+      expect(cs[id].length).toBeGreaterThan(8);
+    }
+  });
+});
+
+describe('Scene lighting intensities (per user spec 2026-05-12 #15)', () => {
+  test('Scene.tsx declares the lower lighting intensities', async () => {
+    // Read Scene.tsx as text and grep for the configured intensities.
+    const fs = await import('fs');
+    const path = await import('path');
+    const sceneText = fs.readFileSync(
+      path.resolve(__dirname, '../src/Scene.tsx'),
+      'utf-8',
     );
-    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(sceneText).toMatch(/hemisphereLight[\s\S]*0\.35/);
+    expect(sceneText).toMatch(/ambientLight[\s\S]*intensity=\{0\.12\}/);
+    expect(sceneText).toMatch(/directionalLight[\s\S]*intensity=\{0\.85\}/);
+  });
+});
+
+// =====================================================================
+//   #18 weld bbox containment for ALL 16 welds (per user spec 2026-05-12)
+// =====================================================================
+
+describe('weld groove bbox stays within host bar bbox for ALL 16 welds (8 frame + 8 sash)', () => {
+  /**
+   * Per user spec 2026-05-12 #18: the previous test (#17) only verified
+   * 2 frame corners (BL/TR outdoor). The user reported the SASH welds
+   * still protruded past the sash outdoor + indoor planes. This test
+   * walks every frame + sash weld and asserts its world-space bbox is
+   * contained within its host bar's world-space bbox (tolerance
+   * 0.01 mm).
+   *
+   * Bar bbox per face:
+   *   FRAME outdoor: at z=0, X ∈ [c.x .. c.x + sx*Fo], Y ∈ [c.y .. c.y + sy*Fo]
+   *   FRAME indoor:  at z=D, X ∈ [c.x .. c.x + sx*Fi], Y ∈ [c.y .. c.y + sy*Fi]
+   *   SASH outdoor:  at z=Zo (outdoorCorner offset by Si-So radial), X ∈ [oc.x .. oc.x + sx*So], Y ∈ [oc.y .. oc.y + sy*So]
+   *   SASH indoor:   at z=Zo+D, X ∈ [c.x .. c.x + sx*Si], Y ∈ [c.y .. c.y + sy*Si]
+   *
+   * The sash corners c.x = ±SW/2 use the EXPANDED sash bbox (per #18
+   * fix in welds-spec.ts) — `SW = so.width - 2*sashRadialOffset`.
+   */
+  test('every frame and sash weld bbox ⊂ host face bbox (16 welds total)', async () => {
+    const m = await import('../src/window/welds-spec');
+    const frameWelds = m.buildFrameWeldsFor(VEKA_76_MD, NEW_OUTER);
+    const sashWelds = m.buildSashWeldsFor(VEKA_76_MD, NEW_OUTER);
+    expect(frameWelds).toHaveLength(8);
+    expect(sashWelds).toHaveLength(8);
+
+    const W = NEW_OUTER.outerWidth;
+    const H = NEW_OUTER.outerHeight;
+    const Fo = VEKA_76_MD.frameFaceOutdoor;
+    const Fi = VEKA_76_MD.frameFaceIndoor;
+    const So = VEKA_76_MD.sashFaceOutdoor;
+    const Si = VEKA_76_MD.sashFaceIndoor;
+    const Zo = VEKA_76_MD.sashOffsetZ;
+    const D = VEKA_76_MD.sashDepth;
+    const radialOff = VEKA_76_MD.sashRadialOffset;
+    // Per #18: sash welds use the EXPANDED bbox, matching Sash.tsx.
+    // sash bbox = sashOuterAtIndoor (frameFaceIndoor=38) - 2*radialOff.
+    const SW = NEW_OUTER.outerWidth - 2 * VEKA_76_MD.frameFaceIndoor - 2 * radialOff;
+    const SH = NEW_OUTER.outerHeight - 2 * VEKA_76_MD.frameFaceIndoor - 2 * radialOff;
+
+    function checkContained(weld: typeof frameWelds[number], bbox: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }, label: string) {
+      const halfL = weld.length / 2;
+      const halfW = m.WELD_WIDTH / 2;
+      const halfD = m.WELD_GROOVE_DEPTH / 2;
+      const center = new THREE.Vector3(...weld.position);
+      const eu = new THREE.Euler(...weld.rotation);
+      const rot = new THREE.Matrix4().makeRotationFromEuler(eu);
+      const xs: number[] = [];
+      const ys: number[] = [];
+      const zs: number[] = [];
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        const local = new THREE.Vector3(sx * halfL, sy * halfW, sz * halfD);
+        local.applyMatrix4(rot);
+        local.add(center);
+        xs.push(local.x); ys.push(local.y); zs.push(local.z);
+      }
+      const TOL = 0.01;
+      expect(Math.min(...xs)).toBeGreaterThanOrEqual(bbox.minX - TOL);
+      expect(Math.max(...xs)).toBeLessThanOrEqual(bbox.maxX + TOL);
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual(bbox.minY - TOL);
+      expect(Math.max(...ys)).toBeLessThanOrEqual(bbox.maxY + TOL);
+      // Depth bbox: weld inset 0.5 mm into face, so its Z extent is
+      // ±0.25 mm around the face plane. Loose tolerance (1 mm) for Z.
+      expect(Math.min(...zs)).toBeGreaterThanOrEqual(bbox.minZ - 1);
+      expect(Math.max(...zs)).toBeLessThanOrEqual(bbox.maxZ + 1);
+      void label;
+    }
+
+    // FRAME welds: 4 corners x 2 (outdoor + indoor) = 8.
+    for (const weld of frameWelds) {
+      const cornerX = weld.position[0] > 0 ? +1 : -1;
+      const cornerY = weld.position[1] > 0 ? +1 : -1;
+      const isOutdoor = weld.class === 'outdoor';
+      const face = isOutdoor ? Fo : Fi;
+      const z = isOutdoor ? 0 : D;
+      const minX = cornerX > 0 ? W / 2 - face : -W / 2;
+      const maxX = cornerX > 0 ? W / 2 : -W / 2 + face;
+      const minY = cornerY > 0 ? H / 2 - face : -H / 2;
+      const maxY = cornerY > 0 ? H / 2 : -H / 2 + face;
+      checkContained(weld, {
+        minX, maxX, minY, maxY,
+        minZ: z - 1, maxZ: z + 1,
+      }, `FRAME ${isOutdoor ? 'outdoor' : 'indoor'} (${cornerX}, ${cornerY})`);
+    }
+
+    // SASH welds: 4 corners x 2 (outdoor + indoor) = 8.
+    for (const weld of sashWelds) {
+      const cornerX = weld.position[0] > 0 ? +1 : -1;
+      const cornerY = weld.position[1] > 0 ? +1 : -1;
+      const isOutdoor = weld.class === 'outdoor';
+      const face = isOutdoor ? So : Si;
+      const z = isOutdoor ? Zo : Zo + D;
+      // Sash outdoor corner is offset by (Si - So) radially relative
+      // to the indoor corner.
+      const cornerOuterDelta = isOutdoor ? (Si - So) : 0;
+      const ocX = cornerX > 0 ? SW / 2 - cornerOuterDelta : -SW / 2 + cornerOuterDelta;
+      const ocY = cornerY > 0 ? SH / 2 - cornerOuterDelta : -SH / 2 + cornerOuterDelta;
+      const minX = cornerX > 0 ? ocX - face : ocX;
+      const maxX = cornerX > 0 ? ocX : ocX + face;
+      const minY = cornerY > 0 ? ocY - face : ocY;
+      const maxY = cornerY > 0 ? ocY : ocY + face;
+      checkContained(weld, {
+        minX, maxX, minY, maxY,
+        minZ: z - 1, maxZ: z + 1,
+      }, `SASH ${isOutdoor ? 'outdoor' : 'indoor'} (${cornerX}, ${cornerY})`);
+    }
+  });
+});
+
+// =====================================================================
+//   #18 animation phase order: opening = handle-then-sash; closing = sash-then-handle
+// =====================================================================
+
+describe('animation phase ordering depends on transition direction (per user 2026-05-12 #18)', () => {
+  test('routeQueue tags closed → tilt as OPENING (handle first)', async () => {
+    const { routeQueue } = await import('../src/window/sash-animation');
+    const q = routeQueue('closed', 'tilt');
+    expect(q).toHaveLength(1);
+    expect(q[0].direction).toBe('opening');
   });
 
-  test('frame OUTER (rain) anchor lies within 1.5 mm of a FRAME_OUTLINE vertex', async () => {
-    const m = await import('../src/window/profile-systems/veka-76-md.outlines');
-    const outline = m.FRAME_OUTLINE;
-    const outerG = m.FRAME_GASKET_OUTER;
-    const matches = outline.filter(([x, y]: readonly [number, number]) =>
-      Math.abs(x - outerG.x) < 1.5 && Math.abs(y - outerG.y) < 1.5,
+  test('routeQueue tags closed → open as OPENING', async () => {
+    const { routeQueue } = await import('../src/window/sash-animation');
+    const q = routeQueue('closed', 'open');
+    expect(q[0].direction).toBe('opening');
+  });
+
+  test('routeQueue tags tilt → closed as CLOSING (sash first)', async () => {
+    const { routeQueue } = await import('../src/window/sash-animation');
+    const q = routeQueue('tilt', 'closed');
+    expect(q[0].direction).toBe('closing');
+  });
+
+  test('routeQueue tags open → closed as CLOSING', async () => {
+    const { routeQueue } = await import('../src/window/sash-animation');
+    const q = routeQueue('open', 'closed');
+    expect(q[0].direction).toBe('closing');
+  });
+
+  test('routeQueue: tilt → open routes as [closing, opening]', async () => {
+    const { routeQueue } = await import('../src/window/sash-animation');
+    const q = routeQueue('tilt', 'open');
+    expect(q).toHaveLength(2);
+    expect(q[0].targetPosition).toBe('closed');
+    expect(q[0].direction).toBe('closing');
+    expect(q[1].targetPosition).toBe('open');
+    expect(q[1].direction).toBe('opening');
+  });
+
+  test('routeQueue: open → tilt routes as [closing, opening]', async () => {
+    const { routeQueue } = await import('../src/window/sash-animation');
+    const q = routeQueue('open', 'tilt');
+    expect(q).toHaveLength(2);
+    expect(q[0].targetPosition).toBe('closed');
+    expect(q[0].direction).toBe('closing');
+    expect(q[1].targetPosition).toBe('tilt');
+    expect(q[1].direction).toBe('opening');
+  });
+
+  test('phase timings: HANDLE_PHASE_MS=500, SASH_PHASE_MS=700, total 1200', async () => {
+    const m = await import('../src/window/sash-animation');
+    expect(m.HANDLE_PHASE_MS).toBe(500);
+    expect(m.SASH_PHASE_MS).toBe(700);
+    expect(m.STEP_DURATION_MS).toBe(1200);
+  });
+
+  test('CLOSED_PAUSE_MS = 200 → tilt → open total = 2 * 1200 + 200 = 2600', async () => {
+    const m = await import('../src/window/sash-animation');
+    expect(m.CLOSED_PAUSE_MS).toBe(200);
+    const q = m.routeQueue('tilt', 'open');
+    const totalWithPause = q.reduce((acc, _step, i) =>
+      acc + m.STEP_DURATION_MS + (i < q.length - 1 ? m.CLOSED_PAUSE_MS : 0),
+    0);
+    expect(totalWithPause).toBe(2600);
+  });
+
+  test('useFrame interpolation logic in sash-animation.ts honours direction (handle-first for opening, sash-first for closing)', async () => {
+    // Verify the useFrame source contains the direction-aware phase
+    // start computation.
+    const fs = await import('fs');
+    const path = await import('path');
+    const src = fs.readFileSync(
+      path.resolve(__dirname, '../src/window/sash-animation.ts'),
+      'utf-8',
     );
-    expect(matches.length).toBeGreaterThanOrEqual(1);
+    // Should branch on direction === 'opening' vs 'closing' and set
+    // sashPhaseStart = 0 in the closing branch.
+    expect(src).toMatch(/direction\s*===\s*'opening'/);
+    expect(src).toMatch(/sashPhaseStart\s*=\s*0/);
+    expect(src).toMatch(/handlePhaseStart\s*=\s*step\.sashPhaseMs/);
   });
 });

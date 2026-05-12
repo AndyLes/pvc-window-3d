@@ -73,14 +73,33 @@ export function buildCornerFaceWeld(
   // the visible top of the bead sits FLUSH with the face and the bead
   // body extends inward — looks like a thin shadow line). Was previously
   // PROUD (centre offset OUTWARD) which gave a raised ridge.
+  //
+  // Per user spec 2026-05-12 #17: the weld groove must stay INSIDE the
+  // host bar's silhouette. The bead box's WELD_WIDTH (= 3 mm)
+  // perpendicular extent (1.5 mm each side of the diagonal) would
+  // otherwise cross the bar's outer edge near the corner. We INSET
+  // both ends of the diagonal by WELD_WIDTH/2 mm so the perpendicular
+  // edge of the box at each end lands exactly ON the bar's outer edge,
+  // never past it. The diagonal length therefore shrinks by WELD_WIDTH.
+  const diagonalFull = new THREE.Vector3().subVectors(inner, corner);
+  const diagonalLengthFull = diagonalFull.length();
+  const dirAlong = diagonalFull.clone().normalize();
+  // Inset each end by WELD_WIDTH/2 — the weld box's perpendicular side
+  // walls then meet the bar's outer edge at a clean 45° corner. Without
+  // this inset the box's PERP extent (3 mm wide) would protrude past
+  // the silhouette by WELD_WIDTH/2 = 1.5 mm at each corner end.
+  const insetEachEnd = WELD_WIDTH / 2;
+  const length = Math.max(0, diagonalLengthFull - 2 * insetEachEnd);
+  const startInset = corner
+    .clone()
+    .addScaledVector(dirAlong, insetEachEnd);
+  const endInset = inner
+    .clone()
+    .addScaledVector(dirAlong, -insetEachEnd);
   const center = new THREE.Vector3()
-    .addVectors(corner, inner)
+    .addVectors(startInset, endInset)
     .multiplyScalar(0.5)
     .addScaledVector(faceNormal, -WELD_GROOVE_DEPTH / 2);
-
-  const diagonal = new THREE.Vector3().subVectors(inner, corner);
-  const length = diagonal.length();
-  const dirAlong = diagonal.clone().normalize();
 
   const dirPerp = new THREE.Vector3().crossVectors(faceNormal, dirAlong).normalize();
   const m = new THREE.Matrix4();
@@ -149,8 +168,19 @@ export function buildFrameWeldsFor(system: ProfileSystem, outer: OuterDims): Wel
 
 export function buildSashWeldsFor(system: ProfileSystem, outer: OuterDims): Weld[] {
   const so = sashOuterAtIndoorFor(system, outer);
-  const SW = so.width;
-  const SH = so.height;
+  // Per user spec 2026-05-12 #18: the sash bars (in Sash.tsx) use the
+  // EXPANDED bbox `SW = so.width - 2*sashRadialOffset` (with VEKA's
+  // radialOffset=-5 mm, SW = so.width + 10 mm). The welds were
+  // previously positioned at the UN-EXPANDED bbox, so they sat 5 mm
+  // INSIDE the actual sash bar's outer edge. From the indoor view,
+  // this read as the weld V-groove sitting 5 mm OUTSIDE the visible
+  // sash band — protruding past both outdoor and indoor face planes
+  // because the bar extends past the weld's anchor corner. Fix:
+  // mirror the Sash.tsx expansion so the weld corners coincide with
+  // the actual bar corners.
+  const radialOff = system.sashRadialOffset;
+  const SW = so.width - 2 * radialOff;
+  const SH = so.height - 2 * radialOff;
   const D = system.sashDepth;
   const Zo = system.sashOffsetZ;
   const So = system.sashFaceOutdoor;

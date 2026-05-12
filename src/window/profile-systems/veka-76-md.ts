@@ -62,12 +62,14 @@ import {
   FRAME_GASKET_MIDDLE,
   SASH_GASKET_INNER,
   SASH_GASKET_OUTER,
+  GASKET_CROSS_SECTIONS,
   type Pt,
 } from './veka-76-md.outlines';
 
 const FRAME_DEPTH = VEKA_76_MD_DEPTHS.frameDepth;
 const SASH_DEPTH = VEKA_76_MD_DEPTHS.sashDepth;
 const SASH_OFFSET_Z = VEKA_76_MD_DEPTHS.sashOffsetZ;
+const SASH_RADIAL_OFFSET = VEKA_76_MD_DEPTHS.sashRadialOffset;
 const GLAZING_REBATE = VEKA_76_MD_DEPTHS.glazingRebate;
 
 const FRAME_FACE_OUTDOOR = VEKA_76_MD_FACES.frameFaceOutdoor;
@@ -213,12 +215,14 @@ export const VEKA_FRAME_GASKETS: readonly FrameGasketSpec[] = [
     anchorXZ: [FRAME_GASKET_OUTER.x, FRAME_GASKET_OUTER.y],
     lipDirection: [0, 1], // bulb extends in +Y (toward sash)
     profileType: 'rain',
+    crossSectionId: 'outer_frame',
   },
   {
     id: 'middle-md',
     anchorXZ: [FRAME_GASKET_MIDDLE.x, FRAME_GASKET_MIDDLE.y],
     lipDirection: [0, 1],
     profileType: 'middle',
+    crossSectionId: 'middle_frame',
   },
 ] as const;
 
@@ -245,12 +249,14 @@ export const VEKA_SASH_GASKETS: readonly SashGasketSpec[] = [
     anchorXZ: [SASH_GASKET_INNER.x, SASH_GASKET_INNER.y],
     lipDirection: [0, -1], // bulb extends in -Y (toward outer perimeter / sash-frame gap)
     profileType: 'inner-seal',
+    crossSectionId: 'inner_sash',
   },
   {
     id: 'outer-seal',
     anchorXZ: [SASH_GASKET_OUTER.x, SASH_GASKET_OUTER.y],
     lipDirection: [0, -1], // bulb extends in -Y (toward outer perimeter / sash-frame gap)
     profileType: 'outer-seal',
+    crossSectionId: 'outer_sash',
   },
 ] as const;
 
@@ -389,26 +395,32 @@ function normalisedBeadOutline(): readonly Pt[] {
   const maxY = Math.max(...ys);
   const sx = SASH_BEAD_DEPTH / Math.max(1e-6, maxX - minX);
   const sy = SASH_BEAD_FACE / Math.max(1e-6, maxY - minY);
-  // ---- 2026-05-12 bead orientation fix (per user) -----------------------
-  // The raw PDF-extracted bead outline has its HOOK feature at low y
+  // ---- 2026-05-12 bead orientation (post-corner-miter fix) --------------
+  // The raw PDF-extracted bead outline has its HOOK feature at LOW y
   // (vertices around y=0..6 in raw coords) and its visible chamfered face
-  // at high y (vertices around y=23..30). Sash.tsx places the bead with
-  // a Yn (negative-Y) basis at origin = sash inner perim, which maps
-  // profile y=0 → world Y AT the sash perim and profile y=24 → 24 mm
-  // INTO the rebate cavity. Without flipping, that puts the HOOK at the
-  // visible sash perim and the CHAMFERED FACE deep in the rebate — the
-  // exact opposite of the real bead orientation:
-  //   • hook should engage the sash bead-receiver groove on the radial-
-  //     OUTER side (deep in the rebate, away from glass center)
-  //   • visible chamfered face should sit on the radial-INNER side
-  //     (capping the IGU indoor edge at the sash perim)
-  // We flip the data along Y here (y → maxY - y after translate-to-zero)
-  // so the chamfered face lands at y=0 and the hook lands at y=beadFace.
-  // Yn then maps y=0 (chamfered face) → world Y at sash perim ✓ and
-  // y=beadFace (hook) → into rebate ✓.
+  // at HIGH y (vertices around y=23..30). We KEEP the raw orientation
+  // here — y=0 = hook (outer perim of bead loop), y=beadFace = chamfered
+  // face (inner perim toward glass).
+  //
+  // Sash.tsx places each bead bar with its origin at the OUTER corner of
+  // the bead loop (where adjacent bars' hook edges meet) and uses
+  // POSITIVE radial axes (Y for bottom, X for left, etc.). This matches
+  // the FRAME bar pattern: profile y=0 lives at the outer-perim corner,
+  // profile y=beadFace lives at the inner-perim corner. The 45° miter
+  // cut produced by `extrudeMiteredBar` then bisects the corner from
+  // outer-perim point to inner-perim point — adjacent bars share the
+  // ENTIRE diagonal face (not just the corner endpoint), so they butt
+  // flush with no gap.
+  //
+  // Pre-fix: the bead was Y-flipped here (y=0 = chamfered face) and
+  // Sash.tsx used Yn/Xn axes at origin = INNER corner. That put the
+  // bar bodies in opposite quadrants of the inner corner with no
+  // overlap → adjacent miter faces extended into empty space → visible
+  // gap between bead bars. See `scripts/render-bead-corner-detail.py`
+  // for the diagnostic visualisation that surfaced this.
   const scaled: Pt[] = flat.map(([x, y]) => [
     +(((x - minX) * sx).toFixed(3)),
-    +(((SASH_BEAD_FACE - (y - minY) * sy)).toFixed(3)),
+    +(((y - minY) * sy).toFixed(3)),
   ] as Pt);
   // Per user spec 2026-05-11 #13: flatten the indoor-face zigzag of
   // the bead too — snap any vertex within 1.5 mm of x = beadDepth to
@@ -463,6 +475,7 @@ export const VEKA_76_MD: ProfileSystem = {
   frameDepth: FRAME_DEPTH,
   sashDepth: SASH_DEPTH,
   sashOffsetZ: SASH_OFFSET_Z,
+  sashRadialOffset: SASH_RADIAL_OFFSET,
 
   frameFaceOutdoor: FRAME_FACE_OUTDOOR,
   frameFaceIndoor: FRAME_FACE_INDOOR,
@@ -472,6 +485,7 @@ export const VEKA_76_MD: ProfileSystem = {
 
   beadFace: SASH_BEAD_FACE,
   beadDepth: SASH_BEAD_DEPTH,
+  beadRadialOverrun: VEKA_76_MD_BEAD.radialOverrun,
   beadZOffsetWithinSash: SASH_DEPTH - SASH_BEAD_DEPTH,
 
   // 5 mm bulb seal vs the legacy 4 mm — matches VEKA's published gasket size.
@@ -485,4 +499,6 @@ export const VEKA_76_MD: ProfileSystem = {
 
   frameGaskets: VEKA_FRAME_GASKETS,
   sashGaskets: VEKA_SASH_GASKETS,
+
+  gasketCrossSections: GASKET_CROSS_SECTIONS,
 };

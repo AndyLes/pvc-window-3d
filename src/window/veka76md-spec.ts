@@ -92,8 +92,24 @@ export const VEKA_76_MD_FACES = {
 export const VEKA_76_MD_DEPTHS = {
   frameDepth: 76,
   sashDepth: 76,
-  /** Sash recess from frame outdoor face — derived from PDF section. */
-  sashOffsetZ: 15,
+  /**
+   * Sash recess from frame outdoor face — derived from PDF section.
+   * Bumped from 15 → 17 mm per user spec 2026-05-12 #16 (gasket-
+   * repositioning corrections): the sash sits 2 mm deeper into the
+   * frame rebate than the previous iteration.
+   */
+  sashOffsetZ: 17,
+  /**
+   * Sash RADIAL offset (mm) — how far the sash perim is INWARD from
+   * the canonical "perim flush with frame indoor opening" position.
+   *
+   * Negative value means the sash perim is OUTWARD of the canonical
+   * position (closer to frame outer perim). Per user spec 2026-05-12
+   * #16: -5 mm (sash bottom rail drops 5 mm toward frame outer perim;
+   * top rises 5 mm; left/right move outward 5 mm). Net effect: the
+   * sash visible outline grows 10 mm radially.
+   */
+  sashRadialOffset: -5,
   /**
    * Glazing rebate / IGU edge overlap (mm). The IGU edge is hidden under
    * the bead+rebate by this amount on every side (per user spec
@@ -129,13 +145,30 @@ export const VEKA_76_MD_STEEL = {
 
 /** Bead geometry (snap-on, stepped/curved front face). */
 export const VEKA_76_MD_BEAD = {
-  face: 24,
+  /**
+   * Bead visible-face radial width (mm). Bumped from 24 → 29 per user
+   * spec 2026-05-12 #17: the bead must be 5 mm taller radially. The
+   * extra 5 mm extends INWARD toward the glass centre — the IGU stays
+   * the same physical size, but the bead now overlaps 5 mm more of the
+   * visible glass area on each side (visible glass aperture reduces by
+   * 10 mm in each dimension).
+   */
+  face: 29,
   /**
    * Bead depth (X-direction). Bumped from 12 to 15 mm 2026-05-11 #12 to
    * match the new glazingRebate=15 (the bead fully fills the rebate so
-   * its indoor face stays flush with the sash indoor face).
+   * its indoor face stays flush with the sash indoor face). UNCHANGED
+   * by 2026-05-12 #17 — only the radial face grows, depth is fixed.
    */
   depth: 15,
+  /**
+   * How far the bead extends INWARD past the sash inner perim (mm) —
+   * equivalently, `face - 24` where 24 mm was the historical bead face
+   * baseline. Used by `Sash.tsx` to offset the bead position so the
+   * outer edge (at the rebate floor) stays anchored while the inner
+   * edge moves toward the glass centre.
+   */
+  radialOverrun: 5,
   hook: 3,
   hookRise: 3,
   /**

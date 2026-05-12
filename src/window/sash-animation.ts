@@ -1,6 +1,25 @@
 /**
  * Sash opening animation.
  *
+ * --- 2026-05-12 #18 update (per user) -----------------------------------
+ * The animation phase ORDER now depends on transition DIRECTION:
+ *
+ *   • OPENING  (closed → open, closed → tilt): handle rotates first
+ *     (0.5 s), then sash moves (0.7 s). Total 1.2 s.
+ *   • CLOSING  (open → closed, tilt → closed): sash moves first
+ *     (0.7 s), then handle rotates (0.5 s). Total 1.2 s.
+ *
+ * Critical invariant: HANDLE ROTATION CAN ONLY HAPPEN WHILE THE SASH IS
+ * AT THE CLOSED POSITION. If the sash is in motion (tilting or swinging
+ * mid-way), the handle stays static. Real tilt-and-turn hardware locks
+ * the handle once the sash starts to move — this models that.
+ *
+ * tilt ↔ open routing (must pass through closed per #14) expands as:
+ *   tilt → open  : sash-closes (0.7s) → handle tilt→closed (0.5s)
+ *                  → CLOSED_PAUSE (0.2s)
+ *                  → handle closed→open (0.5s) → sash-opens (0.7s)
+ *                  Total = 2.6 s
+ *
  * --- 2026-05-11 #13 rewrite (per user) ----------------------------------
  * Replaces the single-target tween with a STEP QUEUE that supports:
  *
@@ -10,14 +29,8 @@
  *      step. This matches the real tilt-and-turn mechanism — the latch
  *      can only switch mode while in the closed position.
  *
- *   2. Splitting EVERY transition into TWO sub-phases:
- *        Phase 1 (handlePhase): handle rotates to its new target angle
- *                                (~0.5 s).
- *        Phase 2 (sashPhase):   sash transforms to its new position
- *                                (~0.7 s).
- *      Phase 1 always precedes phase 2 (in BOTH directions). Real
- *      tilt-and-turn behaviour: handle engages mechanism first, then
- *      sash motion.
+ *   2. Splitting EVERY transition into TWO sub-phases (order per #18):
+ *        OPENING — handle then sash; CLOSING — sash then handle.
  *
  *   3. Demo cycle: closed → tilt → closed → open → closed (5 leva
  *      handlePosition assignments) with hold delays between each.
@@ -91,6 +104,24 @@ export const STEP_DURATION_MS = HANDLE_PHASE_MS + SASH_PHASE_MS;
 
 /** Hold delay (ms) at each waypoint of the demo cycle. */
 export const DEMO_HOLD_MS = 800;
+
+/**
+ * Pause inserted at the closed waypoint when a multi-step transition
+ * routes through closed (e.g. tilt → open).
+ *
+ * Per user spec 2026-05-12 #17: real tilt-and-turn hardware briefly
+ * locks at the closed position before the latch can be re-engaged for
+ * the next mode. This pause makes the queued tilt → closed → open
+ * sequence visibly settle at closed for ~200 ms before the next
+ * step begins. Total cadence from tilt to open:
+ *   tilt-close-handle (0.5 s)
+ *   + tilt-sash-close (0.7 s)
+ *   + CLOSED_PAUSE     (0.2 s)
+ *   + open-handle      (0.5 s)
+ *   + open-sash        (0.7 s)
+ *   = 2.6 s
+ */
+export const CLOSED_PAUSE_MS = 200;
 
 // --- Hinge axes -------------------------------------------------------------
 
@@ -176,22 +207,52 @@ function easeInOut(t: number): number {
 // --- Step queue routing -----------------------------------------------------
 
 /**
+ * Direction of a single animation step. 'opening' means the sash is
+ * leaving the closed state (handle rotates FIRST, then sash moves).
+ * 'closing' means the sash is returning to closed (sash moves FIRST,
+ * then handle rotates). Per user spec 2026-05-12 #18.
+ */
+export type StepDirection = 'opening' | 'closing';
+
+/**
  * One animation step — the sash + handle should reach `targetPosition`
  * by the end of this step. Routing through the closed position (when
  * required by tilt ↔ open) is enforced by `routeQueue` which inserts a
  * 'closed' step between any tilt → open / open → tilt direct transition.
+ *
+ * `direction` controls phase order:
+ *   - 'opening': handle phase (0..HANDLE_PHASE_MS), then sash phase
+ *                (HANDLE_PHASE_MS..STEP_DURATION_MS).
+ *   - 'closing': sash phase (0..SASH_PHASE_MS), then handle phase
+ *                (SASH_PHASE_MS..STEP_DURATION_MS).
  */
 export interface AnimationStep {
   targetPosition: HandlePosition;
   /** Total duration (ms) of the step (handle + sash phase together). */
   durationMs: number;
+  /** Phase ordering convention — see `StepDirection`. */
+  direction: StepDirection;
+}
+
+/**
+ * Classify a single transition's direction.
+ *   - target === 'closed' → CLOSING (sash moves first, handle rotates last)
+ *   - else → OPENING (handle rotates first, sash moves last)
+ *
+ * Special case for tilt ↔ open routing through closed: the FIRST step
+ * (→ closed) is a CLOSING step; the SECOND step (closed → open or
+ * closed → tilt) is an OPENING step.
+ */
+function directionForTarget(target: HandlePosition): StepDirection {
+  return target === 'closed' ? 'closing' : 'opening';
 }
 
 /**
  * Build the queue of steps to go from `current` → `target`. If the
  * transition needs to pass through closed (tilt → open or open → tilt),
- * the queue contains TWO steps: → closed, then → target. Otherwise the
- * queue contains a single step.
+ * the queue contains TWO steps: → closed (CLOSING), then → target
+ * (OPENING). Otherwise the queue contains a single step whose direction
+ * is `directionForTarget(target)`.
  *
  * Returns an empty array if `current === target` (nothing to animate).
  *
@@ -208,11 +269,15 @@ export function routeQueue(
     (current === 'open' && target === 'tilt')
   ) {
     return [
-      { targetPosition: 'closed', durationMs: STEP_DURATION_MS },
-      { targetPosition: target, durationMs: STEP_DURATION_MS },
+      { targetPosition: 'closed', durationMs: STEP_DURATION_MS, direction: 'closing' },
+      { targetPosition: target, durationMs: STEP_DURATION_MS, direction: 'opening' },
     ];
   }
-  return [{ targetPosition: target, durationMs: STEP_DURATION_MS }];
+  return [{
+    targetPosition: target,
+    durationMs: STEP_DURATION_MS,
+    direction: directionForTarget(target),
+  }];
 }
 
 // --- Demo cycle -------------------------------------------------------------
@@ -263,6 +328,8 @@ interface SashAnimationHandle {
 
 interface QueuedStep {
   targetPosition: HandlePosition;
+  /** Direction tag — controls phase order (handle-first vs sash-first). */
+  direction: StepDirection;
   /** Sash channel targets (computed from targetPosition + tiltRadians). */
   targetTilt: number;
   targetSwing: number;
@@ -273,6 +340,13 @@ interface QueuedStep {
   /** Phase durations (ms). */
   handlePhaseMs: number;
   sashPhaseMs: number;
+  /**
+   * Hold (ms) AFTER the step's sash phase finishes before the next step
+   * begins. Used to insert the CLOSED_PAUSE between a routed
+   * tilt → closed → open queue's two steps. 0 for the final step (or
+   * for single-step queues).
+   */
+  holdAfterMs: number;
   /** Snapshots of the previous-state values at the moment this step starts. */
   fromTilt: number;
   fromSwing: number;
@@ -343,17 +417,19 @@ export function useSashAnimation({
   /** Convert a step (target position) into a `QueuedStep` populated from
    *  the current (live) state. `startMs` is filled in when the step
    *  becomes active. */
-  function makeQueuedStep(step: AnimationStep): QueuedStep {
+  function makeQueuedStep(step: AnimationStep, holdAfterMs = 0): QueuedStep {
     const t = targetsForPosition(step.targetPosition, tiltRadians);
     const targetHandleAngle = handlePositionAngles[step.targetPosition];
     return {
       targetPosition: step.targetPosition,
+      direction: step.direction,
       targetTilt: t.tilt,
       targetSwing: t.swing,
       targetHandleAngle,
       startMs: 0,
       handlePhaseMs: HANDLE_PHASE_MS,
       sashPhaseMs: SASH_PHASE_MS,
+      holdAfterMs,
       fromTilt: 0,
       fromSwing: 0,
       fromHandleAngle: 0,
@@ -378,7 +454,15 @@ export function useSashAnimation({
 
   /** Replace the queue with a freshly-routed sequence ending at `target`.
    *  Drops any in-progress step (so the next step starts from the live
-   *  state, which `beginNextStep` snapshots). */
+   *  state, which `beginNextStep` snapshots).
+   *
+   *  When the route has multiple steps (i.e. the request had to be
+   *  routed through closed because the sash wasn't already there),
+   *  insert a `CLOSED_PAUSE_MS` hold after every step EXCEPT the last
+   *  one. This makes the closed waypoint visible — the sash settles for
+   *  ~200 ms before the next phase begins, matching real tilt-and-turn
+   *  hardware behaviour where the latch must lock at closed before the
+   *  next mode can be engaged. */
   function enqueueRouteTo(target: HandlePosition, now: number) {
     const st = animState.current;
     const steps = routeQueue(st.lastTargetPosition, target);
@@ -387,7 +471,9 @@ export function useSashAnimation({
       st.activeIdx = -1;
       return;
     }
-    st.queue = steps.map(makeQueuedStep);
+    st.queue = steps.map((step, i) =>
+      makeQueuedStep(step, i < steps.length - 1 ? CLOSED_PAUSE_MS : 0),
+    );
     st.activeIdx = -1;
     st.lastTargetPosition = target;
     beginNextStep(now);
@@ -450,28 +536,54 @@ export function useSashAnimation({
     if (st.activeIdx >= 0 && st.activeIdx < st.queue.length) {
       const step = st.queue[st.activeIdx];
       const elapsed = now - step.startMs;
-      // Phase 1: handle rotates (0..handlePhaseMs).
+      // Per user spec 2026-05-12 #18, phase order depends on direction:
+      //   - 'opening': handle phase first (0..handlePhaseMs), then
+      //                sash phase (handlePhaseMs..stepEndMs)
+      //   - 'closing': sash phase first (0..sashPhaseMs), then
+      //                handle phase (sashPhaseMs..stepEndMs)
+      // Critical invariant: the handle never animates while the sash is
+      // mid-motion. Each phase is exclusive — when the active phase is
+      // sash, the handle holds its from-angle; when active is handle,
+      // the sash holds its from-pose.
+      let handlePhaseStart: number;
+      let sashPhaseStart: number;
+      if (step.direction === 'opening') {
+        handlePhaseStart = 0;
+        sashPhaseStart = step.handlePhaseMs;
+      } else {
+        // closing
+        sashPhaseStart = 0;
+        handlePhaseStart = step.sashPhaseMs;
+      }
+      const handleElapsed = elapsed - handlePhaseStart;
       const handleT = Math.max(
         0,
-        Math.min(1, elapsed / step.handlePhaseMs),
+        Math.min(1, handleElapsed / step.handlePhaseMs),
       );
       const handleEased = easeInOut(handleT);
       st.handleAngle =
         step.fromHandleAngle +
         (step.targetHandleAngle - step.fromHandleAngle) * handleEased;
-      // Phase 2: sash transforms (handlePhaseMs..handlePhaseMs+sashPhaseMs).
-      const sashElapsed = elapsed - step.handlePhaseMs;
+      const sashElapsed = elapsed - sashPhaseStart;
       const sashT = Math.max(0, Math.min(1, sashElapsed / step.sashPhaseMs));
       const sashEased = easeInOut(sashT);
       st.tilt = step.fromTilt + (step.targetTilt - step.fromTilt) * sashEased;
       st.swing = step.fromSwing + (step.targetSwing - step.fromSwing) * sashEased;
-      // Step finished?
-      if (elapsed >= step.handlePhaseMs + step.sashPhaseMs) {
+      // Step finished? Honour the per-step `holdAfterMs` so the sash
+      // visibly rests at the intermediate waypoint (e.g. the closed
+      // pause between tilt → closed → open) before the next step.
+      const stepEndMs = step.handlePhaseMs + step.sashPhaseMs;
+      if (elapsed >= stepEndMs + step.holdAfterMs) {
         // Snap to exact targets to avoid drift.
         st.handleAngle = step.targetHandleAngle;
         st.tilt = step.targetTilt;
         st.swing = step.targetSwing;
         beginNextStep(now);
+      } else if (elapsed >= stepEndMs) {
+        // In the hold window — snap to targets and idle.
+        st.handleAngle = step.targetHandleAngle;
+        st.tilt = step.targetTilt;
+        st.swing = step.targetSwing;
       }
     }
 

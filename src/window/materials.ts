@@ -259,6 +259,15 @@ export interface ProfileMaterialPair {
   outdoor: THREE.Material;
 }
 
+/**
+ * Profile materials' envMapIntensity (per user spec 2026-05-12 #15).
+ * Reduced from 1.0 to 0.4 to prevent the procedural sky env-map from
+ * washing out the white profile's surface detail. The IGU glass keeps
+ * envMapIntensity=1.0 (set in `glazing/Glazing.tsx`) for realistic
+ * window reflections.
+ */
+export const PROFILE_ENV_MAP_INTENSITY = 0.4;
+
 /** Build the indoor white PVC material (MeshPhysical with clearcoat). */
 export function buildPvcWhiteMaterial(planes?: THREE.Plane[]): THREE.MeshPhysicalMaterial {
   const params: THREE.MeshPhysicalMaterialParameters = {
@@ -269,6 +278,7 @@ export function buildPvcWhiteMaterial(planes?: THREE.Plane[]): THREE.MeshPhysica
     clearcoatRoughness: 0.4,
     clipShadows: true,
     side: THREE.DoubleSide,
+    envMapIntensity: PROFILE_ENV_MAP_INTENSITY,
   };
   if (planes) params.clippingPlanes = planes;
   return new THREE.MeshPhysicalMaterial(params);
@@ -290,6 +300,7 @@ export function buildPvcBeadMaterial(planes?: THREE.Plane[]): THREE.MeshPhysical
     clearcoat: 0.0,
     clipShadows: true,
     side: THREE.DoubleSide,
+    envMapIntensity: PROFILE_ENV_MAP_INTENSITY,
   };
   if (planes) params.clippingPlanes = planes;
   return new THREE.MeshPhysicalMaterial(params);
@@ -310,6 +321,7 @@ export function buildAnthraciteMaterial(planes?: THREE.Plane[]): THREE.MeshStand
     roughness: 0.55,
     clipShadows: true,
     side: THREE.DoubleSide,
+    envMapIntensity: PROFILE_ENV_MAP_INTENSITY,
   };
   if (planes) params.clippingPlanes = planes;
   return new THREE.MeshStandardMaterial(params);

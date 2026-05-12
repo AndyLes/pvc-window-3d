@@ -1591,20 +1591,259 @@
     ]
   ],
   "frame_gasket_outer_mm": {
-    "x": 33.71,
-    "y": 51.33
+    "x": 35.71,
+    "y": 46.33
   },
   "frame_gasket_middle_mm": {
-    "x": 35.63,
-    "y": 44.43
+    "x": 15,
+    "y": 60
   },
   "sash_gasket_inner_mm": {
-    "x": 67.37,
-    "y": 6.21
+    "x": 61,
+    "y": 5.21
   },
   "sash_gasket_outer_mm": {
-    "x": 11.9,
-    "y": 28.47
+    "x": 16,
+    "y": 87
   },
-  "notes": "Profile-local frame: +X = depth toward indoors, +Y = radial / face. Origin at outdoor-outer corner. Coordinates in mm. Each polyline is closed: the last vertex equals the first. Chambers are listed as separate inner-hole polylines. FRAME and SASH share the same Y convention (y=0 = OUTER PERIMETER, y=Si = sash-rebate / IGU side) \u2014 see SASH extraction comment."
+  "notes": "Profile-local frame: +X = depth toward indoors, +Y = radial / face. Origin at outdoor-outer corner. Coordinates in mm. Each polyline is closed: the last vertex equals the first. Chambers are listed as separate inner-hole polylines. FRAME and SASH share the same Y convention (y=0 = OUTER PERIMETER, y=Si = sash-rebate / IGU side) \u2014 see SASH extraction comment.",
+  "gasket_cross_sections_mm": {
+    "outer_frame": [
+      [
+        1.553,
+        18.978
+      ],
+      [
+        0.345,
+        18.72
+      ],
+      [
+        0.604,
+        15.528
+      ],
+      [
+        0.173,
+        13.026
+      ],
+      [
+        -0.69,
+        10.783
+      ],
+      [
+        -2.243,
+        8.713
+      ],
+      [
+        -1.208,
+        8.54
+      ],
+      [
+        -1.121,
+        6.125
+      ],
+      [
+        -1.553,
+        5.78
+      ],
+      [
+        -2.243,
+        6.297
+      ],
+      [
+        -2.502,
+        6.039
+      ],
+      [
+        -2.502,
+        1.553
+      ],
+      [
+        -1.294,
+        1.639
+      ],
+      [
+        -0.69,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.604,
+        7.419
+      ],
+      [
+        2.415,
+        13.285
+      ],
+      [
+        2.502,
+        15.873
+      ],
+      [
+        1.553,
+        18.978
+      ]
+    ],
+    "middle_frame": [
+      [-0.6, 0.0],
+      [-1.3, -0.5],
+      [-1.3, -1.4],
+      [-0.6, -1.7],
+      [0.6, -1.7],
+      [1.3, -1.4],
+      [1.3, -0.5],
+      [0.6, 0.0],
+      [0.5, 1.4],
+      [2.4, 2.0],
+      [2.7, 3.6],
+      [2.0, 5.1],
+      [0.0, 5.7],
+      [-2.0, 5.1],
+      [-2.7, 3.6],
+      [-2.4, 2.0],
+      [-0.5, 1.4],
+      [-0.6, 0.0]
+    ],
+    "outer_sash": [
+      [
+        2.415,
+        9.489
+      ],
+      [
+        1.812,
+        10.611
+      ],
+      [
+        0.086,
+        11.818
+      ],
+      [
+        0.086,
+        12.681
+      ],
+      [
+        -0.863,
+        13.026
+      ],
+      [
+        -1.035,
+        11.473
+      ],
+      [
+        -1.812,
+        11.301
+      ],
+      [
+        -2.157,
+        11.732
+      ],
+      [
+        -2.415,
+        11.473
+      ],
+      [
+        -2.415,
+        7.074
+      ],
+      [
+        -1.035,
+        7.074
+      ],
+      [
+        -0.863,
+        2.933
+      ],
+      [
+        0.604,
+        2.07
+      ],
+      [
+        1.984,
+        0.086
+      ],
+      [
+        2.415,
+        -0.0
+      ],
+      [
+        2.415,
+        9.489
+      ]
+    ],
+    "inner_sash": [
+      [
+        1.682,
+        2.07
+      ],
+      [
+        2.372,
+        2.243
+      ],
+      [
+        2.804,
+        1.812
+      ],
+      [
+        2.976,
+        6.556
+      ],
+      [
+        2.286,
+        6.211
+      ],
+      [
+        1.682,
+        6.47
+      ],
+      [
+        1.596,
+        9.748
+      ],
+      [
+        -2.89,
+        10.007
+      ],
+      [
+        -2.976,
+        5.78
+      ],
+      [
+        -2.286,
+        3.623
+      ],
+      [
+        -0.216,
+        0.259
+      ],
+      [
+        1.337,
+        -0.0
+      ],
+      [
+        1.682,
+        2.07
+      ]
+    ],
+    "glazing_bead": [
+      [-0.5, 0.0],
+      [-1.0, -0.5],
+      [-1.0, -1.2],
+      [-0.4, -1.5],
+      [0.4, -1.5],
+      [1.0, -1.2],
+      [1.0, -0.5],
+      [0.5, 0.0],
+      [0.6, 1.0],
+      [2.8, 1.3],
+      [2.5, 2.4],
+      [1.0, 2.6],
+      [-1.0, 2.6],
+      [-2.5, 2.4],
+      [-2.8, 1.3],
+      [-0.6, 1.0],
+      [-0.5, 0.0]
+    ]
+  }
 }

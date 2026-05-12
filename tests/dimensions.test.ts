@@ -58,8 +58,9 @@ describe('window outer dimensions', () => {
     expect(WINDOW.frameDepth).toBe(WINDOW.sashDepth);
   });
 
-  test('sash is offset 15 mm inward of the frame', () => {
-    expect(WINDOW.sashOffsetZ).toBe(15);
+  test('sash is offset 17 mm inward of the frame (per user spec 2026-05-12 #16)', () => {
+    // Bumped from 15 → 17 mm per #16 (sash recess deepened 2 mm).
+    expect(WINDOW.sashOffsetZ).toBe(17);
   });
 });
 
@@ -192,8 +193,9 @@ describe('IGU position — outdoor face on the rebate floor (per user 2026-05-10
     const rebateFloorZ =
       WINDOW.sashOffsetZ + (WINDOW.sashDepth - WINDOW.glazingRebate - IGU.totalThicknessMm);
     expect(iguCenterZ()).toBe(rebateFloorZ + IGU.totalThicknessMm / 2);
-    // Numeric: 15 + 17 = 32 (rebate floor); 32 + 22 = 54 (IGU centre).
-    expect(iguCenterZ()).toBe(54);
+    // Numeric (post #16, sashOffsetZ=17): 17 + 17 = 34 (rebate floor);
+    // 34 + 22 = 56 (IGU centre).
+    expect(iguCenterZ()).toBe(56);
   });
 
   test('IGU outdoor face rests EXACTLY on the rebate floor (within 0.001 mm)', () => {
@@ -203,8 +205,8 @@ describe('IGU position — outdoor face on the rebate floor (per user 2026-05-10
       WINDOW.sashOffsetZ + (WINDOW.sashDepth - WINDOW.glazingRebate - IGU.totalThicknessMm);
     const iguOutdoorZ = center - half;
     expect(Math.abs(iguOutdoorZ - rebateFloorZ)).toBeLessThan(0.001);
-    // Numeric: 32 mm — 17 mm inset from sash outdoor face.
-    expect(iguOutdoorZ).toBe(32);
+    // Numeric (post #16): 34 mm — 17 mm inset from sash outdoor face.
+    expect(iguOutdoorZ).toBe(34);
   });
 
   test('IGU indoor face is at sashIndoor - bead depth (bead presses against IGU indoor face)', () => {
@@ -213,8 +215,9 @@ describe('IGU position — outdoor face on the rebate floor (per user 2026-05-10
     const iguIndoorZ = center + half;
     const beadOutdoorZ = WINDOW.sashOffsetZ + (WINDOW.sashDepth - WINDOW.glazingRebate);
     expect(iguIndoorZ).toBe(beadOutdoorZ);
-    // Numeric: bead outdoor face at z = 76; IGU indoor face also at 76.
-    expect(iguIndoorZ).toBe(76);
+    // Numeric (post #16): bead outdoor face at z = 78; IGU indoor face
+    // also at 78.
+    expect(iguIndoorZ).toBe(78);
   });
 });
 
@@ -267,8 +270,8 @@ describe('handle mounting position', () => {
   test('handle rosette mounts on the INDOOR face of the sash (z = sashOffsetZ + sashDepth)', () => {
     const mp = handleMountPosition();
     expect(mp.z).toBe(WINDOW.sashOffsetZ + WINDOW.sashDepth);
-    // Numeric: 15 + 76 = 91.
-    expect(mp.z).toBe(91);
+    // Numeric (post #16, sashOffsetZ=17): 17 + 76 = 93.
+    expect(mp.z).toBe(93);
   });
 
   test('handle X is centred on the visible 84 mm INDOOR sash stile', () => {
@@ -331,9 +334,9 @@ describe('profile cross-section silhouettes (indoor detail per user 2026-05-09 #
   });
 });
 
-describe('glazing bead — flush, 24 mm, V-groove (per user 2026-05-09 #3)', () => {
-  test('bead face width is 24 mm (was 16)', () => {
-    expect(PROFILE_BEAD.face).toBe(24);
+describe('glazing bead — flush, 29 mm post #17 (was 24), V-groove (per user 2026-05-09 #3 / 2026-05-12 #17)', () => {
+  test('bead face width is 29 mm (was 24, bumped 5 mm radially per user spec 2026-05-12 #17)', () => {
+    expect(PROFILE_BEAD.face).toBe(29);
   });
 
   test('bead depth equals the glazing rebate (15 mm post #12) — flush with sash indoor face', () => {
@@ -342,10 +345,12 @@ describe('glazing bead — flush, 24 mm, V-groove (per user 2026-05-09 #3)', () 
   });
 
   test('rebate face Y matches the bead width (continuous indoor face)', () => {
-    // Bead (24 mm wide) + sash structural body (Si - 24 = 60 mm wide) =
-    // Si total, separated only by the V-groove.
+    // Bead (29 mm wide post #17) + sash structural body (Si - 29 = 55 mm
+    // wide visible) = ~Si total. Bead now overruns the sash inner perim
+    // by 5 mm into the visible glass area (bead inner edge sits 5 mm
+    // closer to glass centre than the sash inner perim).
     expect(PROFILE_REBATE.faceY).toBe(PROFILE_BEAD.face);
-    expect(PROFILE_REBATE.faceY).toBe(24);
+    expect(PROFILE_REBATE.faceY).toBe(29);
   });
 
   test('bead indoor face is COPLANAR with the sash indoor face plane (z = sashDepth)', () => {
@@ -360,7 +365,7 @@ describe('glazing bead — flush, 24 mm, V-groove (per user 2026-05-09 #3)', () 
     expect(beadIndoorFaceZ).not.toBe(WINDOW.frameDepth);
   });
 
-  test('bead extruded geometry, after the Sash basis-matrix transform, lands at world z ≈ 91 (sash plane), not 76 (frame plane)', () => {
+  test('bead extruded geometry, after the Sash basis-matrix transform, lands at world z ≈ sashOffsetZ+sashDepth (sash indoor plane), not frame indoor plane', () => {
     // Replicates the actual transform applied to the BOTTOM bead bar in
     // src/window/Sash.tsx. If a regression ever puts the bead at the frame
     // plane (z = 76), this test will catch it by reading the world-Z bound

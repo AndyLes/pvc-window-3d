@@ -38,6 +38,19 @@ export interface ProfileSystemSpec {
   readonly sashDepth: number;
   /** Sash recess from frame outdoor face, world-Z. */
   readonly sashOffsetZ: number;
+  /**
+   * Sash RADIAL offset (mm) — displacement of the sash perim INWARD
+   * from the canonical "flush with frame indoor opening" position.
+   *
+   * Negative value moves the sash perim OUTWARD (toward frame outer
+   * perim); positive moves it INWARD (toward sash centre). Per user
+   * spec 2026-05-12 #16, VEKA 76 MD uses -5 mm so the sash's visible
+   * outline grows 10 mm radially over the previous iteration.
+   *
+   * Defaults to 0 for systems that don't specify (preserves the
+   * pre-#16 sash placement for back-compat).
+   */
+  readonly sashRadialOffset: number;
 
   // --- Visible front-elevation face widths -------------------------------
   readonly frameFaceOutdoor: number;
@@ -53,6 +66,20 @@ export interface ProfileSystemSpec {
   readonly beadFace: number;
   /** Depth of the bead extrusion (X in cross-section). Equal to glazingRebate. */
   readonly beadDepth: number;
+
+  /**
+   * How far (mm) the bead's INNER face overruns past the sash inner
+   * perim into the visible glass area. Per user spec 2026-05-12 #17:
+   * VEKA bead grew from 24 → 29 mm radially; the extra 5 mm extends
+   * inward (toward glass centre) while the outer edge stays anchored
+   * at the rebate floor. Defaults to 0 for systems where the bead is
+   * flush with the sash inner perim.
+   *
+   * Read by `Sash.tsx` to compute `beadInsetY = sashFaceIndoor +
+   * beadRadialOverrun` so the bead matrix places the inner edge that
+   * many mm closer to the glass centre.
+   */
+  readonly beadRadialOverrun: number;
 
   /** Z offset of bead origin within the sash-local frame. */
   readonly beadZOffsetWithinSash: number;
@@ -79,6 +106,12 @@ export interface FrameGasketSpec {
   /** Unit vector (profile-local) pointing from anchor toward the bulb. */
   readonly lipDirection: readonly [number, number];
   readonly profileType: 'rain' | 'middle' | 'frame-sash-legacy';
+  /**
+   * Which gasket-cross-section polygon to use (from
+   * `ProfileSystem.gasketCrossSections`). Defaults to a sensible
+   * choice per profileType when omitted.
+   */
+  readonly crossSectionId?: GasketCrossSectionId;
 }
 
 /**
@@ -109,7 +142,26 @@ export interface SashGasketSpec {
    *     bulb compresses against frame outer rebate wall.
    */
   readonly profileType: 'inner-seal' | 'outer-seal';
+  /** Which gasket-cross-section polygon to use. */
+  readonly crossSectionId?: GasketCrossSectionId;
 }
+
+/**
+ * Gasket cross-section identifiers. Each profile system declares a
+ * polygon for each of the five canonical gasket positions plus the
+ * bead's IGU seal. Polygons are in GASKET-LOCAL mm with the dovetail
+ * anchor at (0, 0) and the bulb extending in +Y (outward from the host
+ * profile). See `veka-76-md.outlines.ts` → `GASKET_CROSS_SECTIONS`.
+ */
+export type GasketCrossSectionId =
+  | 'outer_frame'
+  | 'middle_frame'
+  | 'outer_sash'
+  | 'inner_sash'
+  | 'glazing_bead';
+
+/** Per-gasket polygon — gasket-local mm, closed (last vertex == first). */
+export type GasketPolygon = readonly (readonly [number, number])[];
 
 /**
  * The full profile system: spec + shape builders + welded-edge metadata.
@@ -138,4 +190,16 @@ export interface ProfileSystem extends ProfileSystemSpec {
    * carry no sash-side gaskets (e.g. generic-76).
    */
   readonly sashGaskets: readonly SashGasketSpec[];
+
+  /**
+   * Gasket cross-section polygons keyed by gasket id. Each polygon is
+   * in gasket-local mm (dovetail anchor at origin, bulb in +Y). The
+   * renderer (`Gaskets.tsx`) extrudes the polygon along the bar
+   * perimeter via `extrudeMiteredBar`.
+   *
+   * VEKA 76 MD supplies all 5 polygons from the manufacturer PDF.
+   * Generic-76 supplies a synthetic stem-and-bulb teardrop keyed
+   * under every id (no real-world manufacturer spec).
+   */
+  readonly gasketCrossSections: Readonly<Record<GasketCrossSectionId, GasketPolygon>>;
 }

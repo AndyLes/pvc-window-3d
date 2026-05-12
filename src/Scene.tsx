@@ -210,11 +210,22 @@ export function Scene() {
       {/* Procedural cloud blobs — simple meshes, no external assets. */}
       <Clouds />
 
-      <hemisphereLight args={['#ffffff', '#9aa1a8', 0.55]} />
-      <ambientLight intensity={0.25} />
+      {/*
+        Lighting (per user spec 2026-05-12 #15): the previous values
+        (hemi 0.55 + ambient 0.25 + directional 1.4 + Environment env-
+        map ~1.0) over-exposed the white profile and washed out the
+        welded miter grooves and V-cuts. Lower each component:
+          hemi 0.55 → 0.35
+          ambient 0.25 → 0.12
+          directional 1.4 → 0.85 (warm white #fff5e8 — gentle paper
+            warmth on the otherwise clinical PVC white)
+      */}
+      <hemisphereLight args={['#ffffff', '#9aa1a8', 0.35]} />
+      <ambientLight intensity={0.12} />
       <directionalLight
         position={[1500, 2500, -1500]}
-        intensity={1.4}
+        color="#fff5e8"
+        intensity={0.85}
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}

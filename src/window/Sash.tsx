@@ -42,8 +42,17 @@ export function Sash() {
     () => sashOuterAtIndoorFor(system, { outerWidth, outerHeight }),
     [system, outerWidth, outerHeight],
   );
-  const SW = so.width;
-  const SH = so.height;
+  // Per user spec 2026-05-12 #16: the sash perim is shifted radially by
+  // `system.sashRadialOffset` mm INWARD (negative = OUTWARD, toward
+  // frame outer perim). VEKA 76 MD uses -5 mm so the sash visible
+  // outline grows 10 mm radially. The SASH BAR lengths/origins use
+  // the EXPANDED dimensions. Per user 2026-05-12 #18, the BEAD also
+  // anchors to the EXPANDED bbox (was anchored to un-expanded SH_BEAD
+  // pre-#18, which left a 5 mm gap between bead inner edge and sash
+  // inner perim that user reported).
+  const radialOff = system.sashRadialOffset;
+  const SW = so.width - 2 * radialOff;
+  const SH = so.height - 2 * radialOff;
   const Zo = system.sashOffsetZ;
 
   // 2026-05-11 #11: switched from extrudeClassifiedBar (which relied on
@@ -55,13 +64,38 @@ export function Sash() {
   const horizontalGeom = useMemo(() => extrudeMiteredBar(cs, SW), [cs, SW]);
   const verticalGeom = useMemo(() => extrudeMiteredBar(cs, SH), [cs, SH]);
 
+  // ---- Bead bar lengths (per user 2026-05-12 corner-miter fix) ----------
+  // The bead loop mirrors the FRAME loop pattern: each bar's origin sits
+  // at the OUTER corner of the bead loop (where adjacent bars' hook
+  // edges meet — analogous to the frame's outer perim corner). The bars
+  // extrude INWARD from that outer corner; the 45° miter cut runs from
+  // the outer corner diagonally to the inner-perim corner, so adjacent
+  // bars share the ENTIRE diagonal face (not just the inner-edge point).
+  //
+  // Outer corner of the bead loop is at radial position
+  //   `beadInsetY - beadFace` mm from the sash perim (= sashFaceIndoor +
+  //    beadRadialOverrun - beadFace, post 2026-05-12 #17 = 89-29 = 60).
+  // So the bottom bar's outer-perim length spans from world X
+  //   -SW/2 + (beadInsetY - beadFace)  to  +SW/2 - (beadInsetY - beadFace)
+  // = SW - 2*(beadInsetY - beadFace).
+  //
+  // Pre-fix: bar length was `SW - 2*beadInsetY` (= inner-perim length)
+  // and origin was at the inner corner with negated radial axes. That
+  // put bar bodies in OPPOSITE quadrants of the inner corner, leaving
+  // no shared face for the miter to butt against — the visible gap the
+  // user reported. See render-bead-corner-detail.py for the diagnostic
+  // overlay (compare BEFORE vs AFTER).
+  const beadInsetY = system.sashFaceIndoor + system.beadRadialOverrun;
+  const beadOuterInset = beadInsetY - system.beadFace;
+  const SW_BEAD_BAR = SW - 2 * beadOuterInset;
+  const SH_BEAD_BAR = SH - 2 * beadOuterInset;
   const beadHorizontalGeom = useMemo(
-    () => extrudeMiteredBar(beadCs, SW),
-    [beadCs, SW],
+    () => extrudeMiteredBar(beadCs, SW_BEAD_BAR),
+    [beadCs, SW_BEAD_BAR],
   );
   const beadVerticalGeom = useMemo(
-    () => extrudeMiteredBar(beadCs, SH),
-    [beadCs, SH],
+    () => extrudeMiteredBar(beadCs, SH_BEAD_BAR),
+    [beadCs, SH_BEAD_BAR],
   );
 
   const X = new THREE.Vector3(1, 0, 0);
@@ -122,40 +156,46 @@ export function Sash() {
     [outdoorAnthracite, indoorAnthracite],
   );
 
-  // ---- Glazing bead --------------------------------------------------
-  // Bead profile y range is 0..beadFace (24 mm) in its own local coords;
-  // its profile y=0 is the IGU-hook side (sits at the SASH inner perim
-  // = world Y -SH/2 + sashFaceIndoor) and profile y=24 is the outer end
-  // (toward the sash body's rebate floor). With the negated Y axis
-  // (Yn), profile y=0 lands at the inset Y origin and profile y=24
-  // lands 24 mm closer to the outer perim. The matrix style is
-  // unchanged from pre-2026-05-11; only the SASH bar matrices flipped.
+  // ---- Glazing bead matrices ----------------------------------------
+  // Bead profile y range is 0..beadFace (29 mm post 2026-05-12 #17) in
+  // its own local coords. Post-corner-miter fix: y=0 = HOOK (outer
+  // perim of bead loop, engages sash bead-receiver groove); y=beadFace
+  // = chamfered visible face (inner perim, against IGU). Each bead bar
+  // mirrors the FRAME bar pattern — origin at the OUTER corner of the
+  // bead loop, positive radial axis pointing toward the inner perim.
+  // The 45° baked-in miter then runs from outer corner diagonally to
+  // inner corner, producing a clean butt-joint with NO gap between
+  // adjacent bead bars.
   const beadZ = Zo + system.beadZOffsetWithinSash;
-  const beadInsetY = system.sashFaceIndoor;
 
+  // Outer corner of the bead loop, in world coords. The bead loop's
+  // outer perim sits at `beadOuterInset = beadInsetY - beadFace` mm
+  // from the sash perim (post-#17 = 89-29 = 60 mm). The bottom bar's
+  // outer perim corner at the BL is at world Y = -SH/2 + beadOuterInset
+  // (and analogously for the other corners).
   const beadBottomMatrix = basisMatrix(
     Z.clone(),
-    Yn.clone(),
+    Y.clone(),
     X.clone(),
-    new THREE.Vector3(-SW / 2, -SH / 2 + beadInsetY, beadZ),
+    new THREE.Vector3(-SW / 2 + beadOuterInset, -SH / 2 + beadOuterInset, beadZ),
   );
   const beadTopMatrix = basisMatrix(
     Z.clone(),
-    Y.clone(),
+    Yn.clone(),
     X.clone(),
-    new THREE.Vector3(-SW / 2, SH / 2 - beadInsetY, beadZ),
+    new THREE.Vector3(-SW / 2 + beadOuterInset, SH / 2 - beadOuterInset, beadZ),
   );
   const beadLeftMatrix = basisMatrix(
     Z.clone(),
-    Xn.clone(),
+    X.clone(),
     Y.clone(),
-    new THREE.Vector3(-SW / 2 + beadInsetY, -SH / 2, beadZ),
+    new THREE.Vector3(-SW / 2 + beadOuterInset, -SH / 2 + beadOuterInset, beadZ),
   );
   const beadRightMatrix = basisMatrix(
     Z.clone(),
-    X.clone(),
+    Xn.clone(),
     Y.clone(),
-    new THREE.Vector3(SW / 2 - beadInsetY, -SH / 2, beadZ),
+    new THREE.Vector3(SW / 2 - beadOuterInset, -SH / 2 + beadOuterInset, beadZ),
   );
 
   // Bead miters are also baked into the geometry (extrudeMiteredBar),

@@ -49,33 +49,113 @@ export const SASH_CHAMBERS: readonly (readonly Pt[])[] = [
 /** Bead outline (18 verts). */
 export const BEAD_OUTLINE: readonly Pt[] = [[0.0,30.71],[0.0,15.96],[1.98,13.63],[1.98,7.85],[2.59,6.64],[6.3,6.21],[6.9,5.43],[7.07,3.71],[6.12,1.98],[4.23,1.21],[4.31,0.26],[6.47,0.09],[8.54,3.8],[8.54,5.95],[12.34,6.12],[12.77,6.64],[12.77,23.03],[10.87,25.45]] as const;
 
-/** Frame OUTER (rain) gasket dovetail position — profile-local mm. */
-export const FRAME_GASKET_OUTER: { readonly x: number; readonly y: number } = { x: 33.71, y: 51.33 } as const;
-/** Frame MIDDLE (MD) gasket dovetail position — profile-local mm. */
-export const FRAME_GASKET_MIDDLE: { readonly x: number; readonly y: number } = { x: 35.63, y: 44.43 } as const;
+/**
+ * Frame OUTER (rain) gasket dovetail position — profile-local mm.
+ * Per user spec 2026-05-12 #16: shifted from (33.71, 51.33) by (+2, -5)
+ * → (35.71, 46.33). World position equals profile-local for the frame
+ * (frame plotted at world = profile coords).
+ */
+export const FRAME_GASKET_OUTER: { readonly x: number; readonly y: number } = { x: 35.71, y: 46.33 } as const;
+/**
+ * Frame MIDDLE (MD) gasket dovetail position — profile-local mm.
+ * Per user spec 2026-05-12 #16: relocated to (Z=15, Y=60) in world
+ * coords. For the FRAME, profile-local = world directly, so the
+ * profile-local anchor is (15, 60). Replaces previous (35.63, 44.43).
+ */
+export const FRAME_GASKET_MIDDLE: { readonly x: number; readonly y: number } = { x: 15, y: 60 } as const;
 /**
  * Sash INNER seal dovetail position — profile-local mm. The third gasket
  * of the MD variant lives on the SASH (not the frame), in a V-notch on
- * the sash perimeter wall near the INDOOR end. The bulb extends OUTWARD
- * (toward the sash-frame gap, in the -Y direction) and compresses against
- * the FRAME indoor lip when the window is closed.
+ * the sash perimeter wall. The bulb extends OUTWARD (toward the
+ * sash-frame gap, in the -Y direction) and compresses against the FRAME
+ * outer rebate wall when the window is closed.
  *
- * Anchor coordinate is the V-notch peak read from the SASH_OUTLINE
- * traced from the PDF — between the sash outline vertices [62.11,3.54],
- * [63.23,1.38], [64.35,1.47], [67.37,6.21], [64.7,9.92] which form the
- * dovetail trapezoid.
+ * Per user spec 2026-05-12 (latest): the anchor was relocated to the
+ * INDOOR half of the sash. Target world position: Z = 78, Y = 43.21
+ * (Y unchanged). With sashOffsetZ = 17, the profile-local anchor is:
+ *   profile.x = 78 - 17 = 61
+ *   profile.y = 43.21 - 38 = 5.21 (unchanged)
+ *
+ * (61, 5.21) sits on the SASH outer perimeter wall on the INDOOR half
+ * of the sash depth (sash depth 0..76, x=61 is past midpoint=38). This
+ * matches the standard euro tilt-and-turn convention where the INNER
+ * seal compresses against the frame's indoor lip when the window is
+ * closed. The anchor coincides with the V-notch dovetail near the
+ * indoor end of the sash perim wall (closest segment: the [63.23,1.38]
+ * → [62.11,3.54] V-wall, ≈2 mm). Bulb extends in -Y into the gap.
  */
-export const SASH_GASKET_INNER: { readonly x: number; readonly y: number } = { x: 67.37, y: 6.21 } as const;
+export const SASH_GASKET_INNER: { readonly x: number; readonly y: number } = { x: 61, y: 5.21 } as const;
 /**
  * Sash OUTER seal dovetail position — profile-local mm. The RED gasket
  * (per user 2026-05-12 #14) anchored on the SASH at the OUTDOOR end of
- * the outer-perimeter step wall. Sits in a V-notch dip on the perim-step
- * face. The bulb extends OUTWARD (-Y direction in profile-local) and
- * compresses against the FRAME's outer rebate wall when the window is
- * closed, forming the OUTER seal line of the triple-seal arrangement.
+ * the outer-perimeter step wall. The bulb extends OUTWARD (-Y direction
+ * in profile-local) and compresses against the FRAME's outer rebate
+ * wall when the window is closed.
  *
- * Anchor is auto-detected as a local-Y MIN on the sash outline within
- * x ∈ [3, 25] AND y ∈ [20, 35]. Hand-fallback is (11.9, 28.47) — read
- * directly from the PDF V-notch peak.
+ * Per user spec 2026-05-12 #16: relocated to world (Z=33, Y=125).
+ * After the simultaneous sash shift (sashOffsetZ=17, SASH_Y_OFFSET=38),
+ * the profile-local anchor becomes (33-17, 125-38) = (16, 87).
+ *
+ * NOTE: profile.y=87 is ~3 mm past the visible sash silhouette (max
+ * y ≈ 84.02 from the traced outline). This places the gasket on the
+ * topmost edge of the sash visible band, on the bead-glazing-rebate-
+ * facing side — the user accepted this fall-back ("place at exactly
+ * (16, 87)") rather than snapping to the closest in-silhouette
+ * dovetail (no dovetail vertex exists in this region of the trace).
+ * See DECISIONS.md → D-#16.
  */
-export const SASH_GASKET_OUTER: { readonly x: number; readonly y: number } = { x: 11.9, y: 28.47 } as const;
+export const SASH_GASKET_OUTER: { readonly x: number; readonly y: number } = { x: 16, y: 87 } as const;
+
+
+// --- Gasket cross-sections
+// Each polygon is in GASKET-LOCAL mm with the dovetail anchor at
+// (0, 0) and the bulb extending in +Y (outward from the host
+// profile, into the sash-frame gap). Polygons are CLOSED (last
+// vertex equals first). See scripts/extract-gasket-cross-sections.py.
+/** outer_frame (18 verts, auto (PDF, anchor centroid dist 3.75 mm, X-recentred, 18 verts)). */
+export const GASKET_CS_OUTER_FRAME: readonly Pt[] = [[1.553,18.978],[0.345,18.720],[0.604,15.528],[0.173,13.026],[-0.690,10.783],[-2.243,8.713],[-1.208,8.540],[-1.121,6.125],[-1.553,5.780],[-2.243,6.297],[-2.502,6.039],[-2.502,1.553],[-1.294,1.639],[-0.690,0.000],[0.000,0.000],[0.604,7.419],[2.415,13.285],[2.502,15.873],[1.553,18.978]] as const;
+/**
+ * middle_frame (18 verts, hand-traced 2026-05-12 #16).
+ *
+ * Re-traced per user spec — the previous teardrop shape was wrong.
+ * The MD seal in VEKA 76 MD is a FLAT-LIP with HOLLOW TUBE: a thin
+ * dovetail base, a short stem, then a hollow-tube bulb that compresses
+ * radially against the sash. The PDF shows it integrated into the
+ * frame's middle-rebate-wall V-notch (no separate thin-stroke contour
+ * available — fully hand-traced).
+ *
+ * Anchor at (0,0); bulb extends in +Y. Tube wall is ~0.4 mm; outer
+ * tube radius ≈ 2.4 mm; stem ≈ 1.0 × 1.4 mm; dovetail base trapezoid
+ * ≈ ±1.3 × 1.7 mm below anchor.
+ */
+export const GASKET_CS_MIDDLE_FRAME: readonly Pt[] = [[-0.600,0.000],[-1.300,-0.500],[-1.300,-1.400],[-0.600,-1.700],[0.600,-1.700],[1.300,-1.400],[1.300,-0.500],[0.600,0.000],[0.500,1.400],[2.400,2.000],[2.700,3.600],[2.000,5.100],[0.000,5.700],[-2.000,5.100],[-2.700,3.600],[-2.400,2.000],[-0.500,1.400],[-0.600,0.000]] as const;
+/** outer_sash (15 verts, auto (PDF, anchor centroid dist 14.32 mm, X-recentred, 15 verts)). */
+export const GASKET_CS_OUTER_SASH: readonly Pt[] = [[2.415,9.489],[1.812,10.611],[0.086,11.818],[0.086,12.681],[-0.863,13.026],[-1.035,11.473],[-1.812,11.301],[-2.157,11.732],[-2.415,11.473],[-2.415,7.074],[-1.035,7.074],[-0.863,2.933],[0.604,2.070],[1.984,0.086],[2.415,-0.000],[2.415,9.489]] as const;
+/** inner_sash (12 verts, auto (PDF, anchor centroid dist 7.43 mm, X-recentred, 12 verts)). */
+export const GASKET_CS_INNER_SASH: readonly Pt[] = [[1.682,2.070],[2.372,2.243],[2.804,1.812],[2.976,6.556],[2.286,6.211],[1.682,6.470],[1.596,9.748],[-2.890,10.007],[-2.976,5.780],[-2.286,3.623],[-0.216,0.259],[1.337,-0.000],[1.682,2.070]] as const;
+/**
+ * glazing_bead (16 verts, hand-traced 2026-05-12 #16).
+ *
+ * Re-traced per user spec — the previous teardrop shape was wrong.
+ * The bead glazing seal in VEKA 76 MD is a FLAT-FIN against the IGU:
+ * a thin dovetail base, a short stem, then a wide flat fin that
+ * lays over the IGU indoor face (compresses ~0.5 mm under glazing
+ * load). Fin extends asymmetrically toward the IGU centre.
+ *
+ * Anchor at (0,0); fin extends in +Y. Dovetail base ≈ ±1.0 × 1.5 mm
+ * below anchor; fin ≈ 5.6 mm wide × 1.6 mm tall, centred on the
+ * stem with a tapered leading edge.
+ */
+export const GASKET_CS_GLAZING_BEAD: readonly Pt[] = [[-0.500,0.000],[-1.000,-0.500],[-1.000,-1.200],[-0.400,-1.500],[0.400,-1.500],[1.000,-1.200],[1.000,-0.500],[0.500,0.000],[0.600,1.000],[2.800,1.300],[2.500,2.400],[1.000,2.600],[-1.000,2.600],[-2.500,2.400],[-2.800,1.300],[-0.600,1.000],[-0.500,0.000]] as const;
+
+/** All five VEKA 76 MD gasket cross-sections keyed by gasket id. */
+export const GASKET_CROSS_SECTIONS: Readonly<Record<
+  'outer_frame' | 'middle_frame' | 'outer_sash' | 'inner_sash' | 'glazing_bead',
+  readonly Pt[]
+>> = {
+  outer_frame: GASKET_CS_OUTER_FRAME,
+  middle_frame: GASKET_CS_MIDDLE_FRAME,
+  outer_sash: GASKET_CS_OUTER_SASH,
+  inner_sash: GASKET_CS_INNER_SASH,
+  glazing_bead: GASKET_CS_GLAZING_BEAD,
+} as const;

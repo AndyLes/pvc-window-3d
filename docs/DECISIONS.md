@@ -966,3 +966,157 @@ receives by default (no implicit context).
 well-formed (all entries are valid CSS hex, metalness/roughness in
 [0..1], aluminum is metallic + others matte, light-anthracite is
 between aluminum and black in luminance, etc.).
+
+## D-#16 Gasket repositioning corrections (2026-05-12)
+
+**Decision.** Per user's overlay-diagnostic review, six gasket-related
+positions were corrected:
+
+1. **Sash shift +2 Z, -5 Y.** `sashOffsetZ` 15 → **17 mm**; new per-
+   system `sashRadialOffset = -5 mm` (negative = sash perim shifts
+   OUTWARD toward frame outer perim). `Sash.tsx` expands the sash bar
+   matrices by `radialOffset` on each side; the BEAD stays anchored
+   to the original (un-expanded) sash inner perim because the IGU
+   rebate doesn't move with the sash radial expansion. Render-script
+   `SASH_Y_OFFSET` 43 → 38.
+2. **outer_frame anchor (33.71, 51.33) → (35.71, 46.33).** Pure
+   2-mm-Z + 5-mm-Y shift to the existing dovetail; cross-section
+   polygon unchanged.
+3. **middle_frame anchor relocated to (15, 60) profile-local.** Now
+   sits on the OUTDOOR-facing wall of the rebate (high in the rebate
+   area) instead of in the middle of the rebate floor. Cross-section
+   polygon **re-traced as a flat-lip + hollow-tube** (18 verts, hand-
+   traced, replaces the 16-vert teardrop).
+4. **inner_sash anchor (67.37, 6.21) → (67.37, 5.21).** World shift
+   (+2 Z, -6 Y); profile-local x unchanged because sash and gasket
+   shift together in Z. Profile-local y net -1 (sash -5, gasket -6).
+   Anchor no longer coincides with an outline vertex (was previously
+   exactly on a V-notch peak); tests relaxed to require within 1.5 mm
+   of an outline vertex.
+5. **outer_sash anchor relocated to (16, 87) profile-local.** New
+   world coords (Z=33, Y=125) place this gasket on the topmost edge
+   of the visible sash band, on the bead-glazing-rebate-facing side.
+   y=87 is ~3 mm past the visible silhouette (max y ≈ 84.02 from the
+   traced outline); user explicitly accepted this fall-back over
+   snapping to the closest in-silhouette dovetail (no dovetail vertex
+   exists in this region of the trace). Cross-section polygon
+   unchanged.
+6. **glazing_bead anchor relocated to (2, 7) bead-local.** New world
+   coords (Z=81, Y=120). Cross-section polygon **re-traced as a flat
+   fin** (16 verts, hand-traced, replaces the 13-vert teardrop).
+
+**Tests updated.** 199 tests pass post-changes; existing tests
+referencing the old anchors / `sashOffsetZ=15` / `iguIndoorZ=76` were
+updated to the new values (`sashOffsetZ=17`, `iguIndoorZ=78`,
+`rebateFloorZ=34`, etc.). The "sash anchor lies AT outline vertex"
+tests for inner_sash and outer_sash were relaxed because the new
+anchors don't coincide exactly with PDF-traced outline vertices. New
+test `VEKA sash OUTER seal sits on the bead-glazing-rebate edge` and
+the `frame middle (MD) gasket sits at outdoor wall (Z=15, Y=60)`
+test capture the new placements.
+
+**Files modified.**
+- `src/window/veka76md-spec.ts` — `sashOffsetZ` 15→17; new
+  `sashRadialOffset: -5`.
+- `src/window/profile-systems/types.ts` — `sashRadialOffset` field
+  added to `ProfileSystemSpec`.
+- `src/window/profile-systems/veka-76-md.ts` — wires up the new
+  field on the VEKA system.
+- `src/window/profile-systems/generic-76.ts` — declares
+  `sashRadialOffset: 0` (no change to legacy).
+- `src/window/profile-systems/veka-76-md.outlines.{ts,json}` — all
+  4 anchor positions updated; `middle_frame` and `glazing_bead`
+  cross-section polygons re-traced.
+- `src/window/Sash.tsx` — applies `radialOffset` to sash bar
+  matrices; bead matrices use the un-expanded sash dimensions so
+  the bead stays at the IGU rebate plane.
+- `src/window/dimensions.ts` — comment updated for new numerics.
+- `scripts/render-assembled-cross-section.py` — `SASH_OFFSET_Z 17`,
+  `GLAZING_REBATE 15`, `BEAD_DEPTH 15`, `SASH_Y_OFFSET 38`.
+- `scripts/extract-gasket-cross-sections.py` — anchor table +
+  hand-traced fallback shapes updated to match.
+- `tests/dimensions.test.ts`, `tests/profile-systems.test.ts` —
+  numeric expectations updated; sash-vertex assertions relaxed for
+  the shifted anchors.
+
+## D-#19 Bead corner-miter fix + SASH_GASKET_INNER relocate to outdoor half (2026-05-12)
+
+**Decision.** Two corrections to the VEKA SOFTLINE 76 MD assembly:
+
+1. **Bead corner gap eliminated — bead bars now share their 45°
+   diagonal miter face with adjacent bars.** The previous iteration
+   (#17/#18) had bead bars whose ORIGINS sat at the inner-perim corner
+   of the bead loop with NEGATED radial axes (Yn for bottom, Xn for
+   left), and bar length = `SW - 2*beadInsetY` (= inner-perim length).
+   Combined with a Y-flip in `normalisedBeadOutline()` that put the
+   chamfered face at profile y=0, this placed the bottom bar's body in
+   the LOWER-RIGHT quadrant of the inner corner and the left bar's body
+   in the UPPER-LEFT quadrant — bar bodies were in OPPOSITE QUADRANTS
+   with NO OVERLAP. The 45° miter cuts (which lie on the same world
+   plane) extended to OPPOSITE SIDES of the shared corner endpoint, so
+   adjacent bars met only at a single point and the user saw a visible
+   wedge-shaped gap. See `scripts/bead-corner-detail.png` (left panel)
+   for the diagnostic visualisation.
+
+   Fix: rewrite the bead matrices to mirror the FRAME pattern.
+   - Origin moved to the OUTER perim corner of the bead loop:
+     `(-SW/2 + beadOuterInset, -SH/2 + beadOuterInset, beadZ)` where
+     `beadOuterInset = beadInsetY - beadFace = 89 - 29 = 60 mm`.
+   - Radial axes are now POSITIVE (Y for bottom, X for left, Yn for top,
+     Xn for right) — profile +Y points from outer perim toward inner
+     perim (toward the IGU centre).
+   - Bar length = outer-perim length: `SW - 2*beadOuterInset` (was
+     `SW - 2*beadInsetY`).
+   - The Y-flip in `normalisedBeadOutline()` was REMOVED — profile y=0
+     is again the HOOK (raw PDF orientation), profile y=beadFace is the
+     CHAMFERED visible face.
+
+   With these changes, the bead's 45° miter cut runs from the OUTER
+   perim corner diagonally to the INNER perim corner. Both adjacent
+   bars share the ENTIRE diagonal (not just the corner endpoint), so
+   they butt flush with NO gap. New regression test
+   `bead bars: sampled miter face coincidence ...` samples N points
+   along each bar's miter face in WORLD space and asserts they all lie
+   on the shared corner-bisector plane (`worldX - worldY = const`)
+   within 0.05 mm AND that the two faces' world-XY bounding boxes
+   overlap across the entire diagonal (not just touch at a point).
+
+2. **SASH_GASKET_INNER (BLUE) relocated to outdoor half of the perim
+   wall, world Z=37.** Per user spec, the previous indoor-side anchor
+   at profile-local (67.37, 5.21) → world (Z=84.37, Y=43.21) was
+   replaced by an outdoor-side anchor at profile-local (20, 5.21) →
+   world (Z=37, Y=43.21). Y in profile-local is unchanged (5.21);
+   only Z flipped from indoor to outdoor half. The anchor no longer
+   coincides with a traced V-notch vertex — placement is intentional
+   per user direction. The bulb still extends in -Y past the visible
+   sash silhouette into the sash↔frame gap (lipDirection [0,-1] for
+   the bottom bar).
+
+   **Layout caveat**: with this change, BOTH sash gaskets now sit on
+   the OUTDOOR half of the sash. INNER (BLUE) at profile-local (20,
+   5.21) — outer perim wall, low Y. OUTER (RED) at profile-local
+   (16, 87) — bead-glazing-rebate edge, high Y. They differ by 4 mm
+   in Z and 82 mm in Y, so they're radially well-separated despite
+   both being on the outdoor half. This is geometrically valid — the
+   profile carries TWO independent grooves on its outdoor side — but
+   it deviates from the typical Euro tilt-and-turn convention where
+   the inner sash gasket sits on the INDOOR half (against the frame
+   indoor lip) and the outer sash gasket sits on the OUTDOOR half
+   (against the frame outer rebate wall). Flagged for user review;
+   may want to swap roles if the convention is desired.
+
+**Files modified.**
+- `src/window/profile-systems/veka-76-md.ts` — Y-flip removed from
+  `normalisedBeadOutline()`.
+- `src/window/Sash.tsx` — bead matrices rewritten (origin at outer
+  corner, positive radial axes, bar length = outer-perim length).
+- `src/window/profile-systems/veka-76-md.outlines.{ts,json}` —
+  `SASH_GASKET_INNER` updated to (20, 5.21).
+- `scripts/extract-gasket-cross-sections.py` — anchor table sync.
+- `scripts/render-assembled-cross-section.py` — fallback anchor sync.
+- `scripts/render-bead-corner-detail.py` (new) — diagnostic
+  visualisation comparing OLD (broken) vs NEW (fixed) layouts.
+- `tests/profile-systems.test.ts` — bead orientation test updated for
+  un-flipped Y; sash-inner-seal placement tests updated for outdoor
+  half; bead-bar endpoint test rewritten as outer/inner corner pair
+  test; new sampled face coincidence regression test.

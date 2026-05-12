@@ -423,3 +423,47 @@ export function extrudeMiteredBar(
   geom.computeBoundingSphere();
   return geom;
 }
+
+/**
+ * Variant of `extrudeMiteredBar` for cross-sections whose +Y side is
+ * the OUTER perimeter of the loop (i.e. the bulb-tip side faces AWAY
+ * from the loop interior — used by sash gaskets that extend outward
+ * from the sash silhouette into the sash↔frame gap).
+ *
+ * The miter cuts are REVERSED relative to `extrudeMiteredBar`:
+ *   - LEFT  (z=0): keep half-space `z >= yMax - y`  (so y=yMax ends at z=0; y=0 ends at z=yMax)
+ *   - RIGHT (z=L): keep half-space `z <= L - (yMax - y)`  = `z <= L - yMax + y`
+ *
+ * With this scheme, at the corner the BULB-TIP edge (cs_y=yMax) runs
+ * full length L (so adjacent bars' bulb-tips meet), and the DOVETAIL-
+ * BASE edge (cs_y=0) is receded by yMax from each end.
+ *
+ * `yMax` must be the maximum Y in the cross-section (= bulb reach).
+ */
+export function extrudeOutwardMiteredBar(
+  cs: ClassifiedShape,
+  length: number,
+  yMax: number,
+): THREE.BufferGeometry {
+  let geom: THREE.BufferGeometry = extrudeClassifiedBar(cs, length);
+  // LEFT miter: `z >= yMax - y` <=> `z + y - yMax >= 0` <=> normal·p + (-yMax/sqrt(2)) >= 0
+  // with normal = (0, 1, 1)/sqrt(2). The plane constant for THREE.Plane
+  // is the SIGNED DISTANCE from origin (i.e. normal·origin = -constant
+  // when point is at origin), so we want normal·p + constant >= 0
+  // to mean `z + y >= yMax`, i.e. constant = -yMax/sqrt(2)... but
+  // THREE.Plane's distanceToPoint(p) returns normal·p + constant.
+  // We want distanceToPoint(p) >= 0 iff z+y-yMax >= 0, so
+  // constant = -yMax/sqrt(2) (after normalising n).
+  const nLeft = new THREE.Vector3(0, 1, 1).normalize();
+  const planeLeft = new THREE.Plane(nLeft, -yMax / Math.SQRT2);
+  geom = clipGeometryByPlane(geom, planeLeft);
+  // RIGHT miter: `z <= L - yMax + y` <=> `(L - yMax + y) - z >= 0`
+  // <=> normal·p + constant >= 0 with normal = (0, 1, -1)/sqrt(2),
+  // constant = (L - yMax)/sqrt(2).
+  const nRight = new THREE.Vector3(0, 1, -1).normalize();
+  const planeRight = new THREE.Plane(nRight, (length - yMax) / Math.SQRT2);
+  geom = clipGeometryByPlane(geom, planeRight);
+  geom.computeBoundingBox();
+  geom.computeBoundingSphere();
+  return geom;
+}

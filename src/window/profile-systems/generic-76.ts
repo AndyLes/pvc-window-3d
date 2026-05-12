@@ -17,6 +17,8 @@ import type {
   ClassifiedEdge,
   ClassifiedShape,
   FrameGasketSpec,
+  GasketCrossSectionId,
+  GasketPolygon,
   ProfileSystem,
 } from './types';
 
@@ -205,6 +207,48 @@ function makeBeadShape(): ClassifiedShape {
   return { shape: s, start, edges };
 }
 
+// --- Synthetic gasket cross-section ---------------------------------------
+
+/**
+ * Generic stem-and-bulb teardrop cross-section, used as a fallback when
+ * no real-world manufacturer spec is available. Polygon is in gasket-
+ * local mm: dovetail anchor at origin, bulb extends in +Y. Generated
+ * at module init (12-segment semicircle = 14 verts).
+ */
+function buildSyntheticGasketPolygon(): GasketPolygon {
+  const STEM_W = 1.2;
+  const STEM_H = 7.0;
+  const BULB_R = 1.75;
+  const SEGMENTS = 12;
+  const pts: Array<readonly [number, number]> = [];
+  // Start at base-right, go CCW around stem then bulb then back to base-left.
+  pts.push([+STEM_W / 2, 0]);
+  pts.push([+STEM_W / 2, STEM_H]);
+  pts.push([+BULB_R, STEM_H]);
+  for (let i = 1; i <= SEGMENTS; i++) {
+    const t = (i / SEGMENTS) * Math.PI;
+    const x = BULB_R * Math.cos(t);
+    const y = STEM_H + BULB_R + BULB_R * Math.sin(t);
+    pts.push([+x.toFixed(3), +y.toFixed(3)]);
+  }
+  pts.push([-STEM_W / 2, STEM_H]);
+  pts.push([-STEM_W / 2, 0]);
+  pts.push(pts[0]); // close
+  return pts;
+}
+
+const GENERIC_GASKET_POLYGON = buildSyntheticGasketPolygon();
+
+const GENERIC_GASKET_CROSS_SECTIONS: Readonly<
+  Record<GasketCrossSectionId, GasketPolygon>
+> = {
+  outer_frame: GENERIC_GASKET_POLYGON,
+  middle_frame: GENERIC_GASKET_POLYGON,
+  outer_sash: GENERIC_GASKET_POLYGON,
+  inner_sash: GENERIC_GASKET_POLYGON,
+  glazing_bead: GENERIC_GASKET_POLYGON,
+};
+
 // --- Export ---------------------------------------------------------------
 
 export const GENERIC_76: ProfileSystem = {
@@ -214,6 +258,12 @@ export const GENERIC_76: ProfileSystem = {
   frameDepth: FRAME_DEPTH,
   sashDepth: SASH_DEPTH,
   sashOffsetZ: SASH_OFFSET_Z,
+  /**
+   * Generic-76 keeps the legacy zero radial offset — only the verified
+   * VEKA system uses the -5 mm sash expansion (per user spec
+   * 2026-05-12 #16).
+   */
+  sashRadialOffset: 0,
 
   frameFaceOutdoor: FRAME_FACE_OUTDOOR,
   frameFaceIndoor: FRAME_FACE_INDOOR,
@@ -223,6 +273,12 @@ export const GENERIC_76: ProfileSystem = {
 
   beadFace: SASH_BEAD_FACE,
   beadDepth: SASH_BEAD_DEPTH,
+  /**
+   * Generic-76 keeps the legacy bead flush with the sash inner perim
+   * (no inward overrun). Only the VEKA-76-MD system bumps this to 5 mm
+   * per user spec 2026-05-12 #17.
+   */
+  beadRadialOverrun: 0,
   beadZOffsetWithinSash: SASH_DEPTH - SASH_BEAD_DEPTH,
 
   gasketSize: GASKET_SIZE,
@@ -247,4 +303,6 @@ export const GENERIC_76: ProfileSystem = {
   // Legacy generic-76 has no sash-side gaskets (the third VEKA-MD seal
   // is system-specific). Empty so the type contract is satisfied.
   sashGaskets: [],
+
+  gasketCrossSections: GENERIC_GASKET_CROSS_SECTIONS,
 };

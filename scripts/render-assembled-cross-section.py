@@ -21,9 +21,12 @@ import matplotlib.patches as patches
 JSON_PATH = Path(__file__).parent.parent / "src/window/profile-systems/veka-76-md.outlines.json"
 OUT = Path(__file__).parent / "assembled-cross-section.png"
 
-# Spec values mirrored from src/window/veka76md-spec.ts and dimensions.ts
-SASH_OFFSET_Z = 15.0
-GLAZING_REBATE = 12.0
+# Spec values mirrored from src/window/veka76md-spec.ts and dimensions.ts.
+# Per user spec 2026-05-12 #16: sashOffsetZ bumped 15→17; SASH_Y_OFFSET
+# (script-only) drops 43→38 to reflect the new sashRadialOffset=-5 mm
+# (sash perim now 5 mm closer to frame outer perim).
+SASH_OFFSET_Z = 17.0
+GLAZING_REBATE = 15.0
 SASH_DEPTH = 76.0
 FRAME_DEPTH = 76.0
 SASH_FACE_OUTDOOR = 51.0
@@ -31,8 +34,12 @@ SASH_FACE_INDOOR = 84.0
 FRAME_FACE_OUTDOOR = 71.0
 FRAME_FACE_INDOOR = 38.0
 IGU_THICKNESS = 44.0
-BEAD_FACE = 24.0
-BEAD_DEPTH = 12.0
+# Per user spec 2026-05-12 #17: bead radial face bumped 24 → 29 mm. The
+# extra 5 mm extends INWARD past the sash inner perim into the visible
+# glass area; the outer edge stays anchored at the rebate floor.
+BEAD_FACE = 29.0
+BEAD_RADIAL_OVERRUN = 5.0
+BEAD_DEPTH = 15.0
 GASKET_BULB_DIAM = 3.5
 
 # Derived
@@ -53,8 +60,8 @@ def main() -> None:
     bead_outline = data["bead_outline_mm"]
     gasket_outer = data["frame_gasket_outer_mm"]
     gasket_middle = data["frame_gasket_middle_mm"]
-    sash_gasket_inner = data.get("sash_gasket_inner_mm", {"x": 67.37, "y": 6.21})
-    sash_gasket_outer = data.get("sash_gasket_outer_mm", {"x": 11.9, "y": 28.47})
+    sash_gasket_inner = data.get("sash_gasket_inner_mm", {"x": 20, "y": 5.21})
+    sash_gasket_outer = data.get("sash_gasket_outer_mm", {"x": 16, "y": 87})
 
     fig, ax = plt.subplots(figsize=(13, 11))
     ax.set_aspect("equal")
@@ -88,7 +95,7 @@ def main() -> None:
     # We position the sash so its OUTER PERIMETER (profile y=0) lines up
     # WITH the FRAME's REBATE FLOOR (frame profile y ≈ 43). The sash sits
     # in the rebate cavity with a small gasket-compression gap.
-    SASH_Y_OFFSET = 43.0  # world-Y of sash outer perim = frame rebate floor
+    SASH_Y_OFFSET = 38.0  # world-Y of sash outer perim (post #16: was 43, now 38; sash sits 5 mm closer to frame outer perim)
 
     def sash_to_world(p):
         return (p[0] + SASH_OFFSET_Z, p[1] + SASH_Y_OFFSET)
@@ -120,13 +127,15 @@ def main() -> None:
         ((p[0] - bx_min) * sx_norm, BEAD_FACE - (p[1] - by_min) * sy_norm)
         for p in bead_outline
     ]
-    # Bead position: world Z = BEAD_OUTDOOR_Z + bx_local, but bead's
-    # x=0 should land at BEAD_OUTDOOR_Z. World Y: bead's y=0 is the
-    # IGU-hook side (= sash inner perim). Sash inner perim in world Y =
-    # SASH_Y_OFFSET + SASH_FACE_INDOOR = 43 + 84 = 127. Bead extends
-    # from y=0 (=127) DOWN by bead's y_local (24mm extent) toward outer
-    # perim, so world Y = 127 - bead_y.
-    SASH_INNER_Y_WORLD = SASH_Y_OFFSET + SASH_FACE_INDOOR
+    # Per user spec 2026-05-12 #18: the bead is anchored to the EXPANDED
+    # sash bbox (world coords), so its visible inner edge sits exactly
+    # `beadRadialOverrun` (5 mm) past the sash visible inner perim.
+    # Pre-#18 the bead used the un-expanded SH_BEAD reference and the
+    # sash used the expanded SH, leaving a 5 mm gap (10 mm overrun
+    # instead of the intended 5 mm). The script now plots the bead at
+    # world Y = sash inner perim + overrun = (SASH_Y_OFFSET + SASH_FACE_INDOOR)
+    # + BEAD_RADIAL_OVERRUN = 38 + 84 + 5 = 127.
+    SASH_INNER_Y_WORLD = SASH_Y_OFFSET + SASH_FACE_INDOOR + BEAD_RADIAL_OVERRUN
 
     def bead_to_world(p):
         return (BEAD_OUTDOOR_Z + p[0], SASH_INNER_Y_WORLD - p[1])
@@ -282,10 +291,10 @@ def main() -> None:
             color="#3050a0", ha="left", va="top", fontsize=8, weight="bold")
 
     # World-Z dimension lines
-    for z, label in [(SASH_OFFSET_Z, "sash outdoor (Zo=15)"),
-                     (REBATE_FLOOR_Z, "rebate floor (Z=35)"),
-                     (IGU_INDOOR_Z, "IGU indoor (Z=79)"),
-                     (SASH_INDOOR_FACE_Z, "sash indoor (Z=91)")]:
+    for z, label in [(SASH_OFFSET_Z, f"sash outdoor (Zo={int(SASH_OFFSET_Z)})"),
+                     (REBATE_FLOOR_Z, f"rebate floor (Z={int(REBATE_FLOOR_Z)})"),
+                     (IGU_INDOOR_Z, f"IGU indoor (Z={int(IGU_INDOOR_Z)})"),
+                     (SASH_INDOOR_FACE_Z, f"sash indoor (Z={int(SASH_INDOOR_FACE_Z)})")]:
         ax.axvline(z, color="#a08020", alpha=0.25, linewidth=0.7)
         ax.text(z, -10, label, color="#a08020", fontsize=7,
                 rotation=90, ha="center", va="top")

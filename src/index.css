@@ -2,7 +2,10 @@
   font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light;
   color: #1c1d20;
-  background: #e8e9eb;
+  /* Per user spec 2026-05-12 #15: darker neutral scene background so the
+     white profile contrasts more with the scene chrome and the welded
+     miter grooves remain legible under the reduced lighting. */
+  background: #c8ccd1;
 }
 
 html,
